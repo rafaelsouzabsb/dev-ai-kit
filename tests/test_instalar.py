@@ -388,6 +388,91 @@ class Empacotar(unittest.TestCase):
             self.assertNotIn(comum, termos)
 
 
+class ReadmePublico(unittest.TestCase):
+    def test_passo_1_vira_o_clone_publico(self):
+        pacote = ("# dev-ai-setup\n\nIntro do kit.\n\n## Instalar\n\n### 1. Descompacte o pacote\n\n"
+                  "```bash\n# descompacte o pacote numa pasta, por exemplo D:/Dev/AI/dev-ai-setup, e entre nela\n```\n\n"
+                  "```bash\ncd D:/Dev/AI/dev-ai-setup\n```\n\nComo `~/dev-ai-setup`.\n")
+        t = instalar.readme_publico(pacote, "https://github.com/dono/kit-x.git")
+        self.assertTrue(t.startswith("# kit-x\n\nIntro do kit. Dentro da máquina"), t)
+        self.assertIn("### 1. Clone o repositório", t)
+        self.assertIn("\ngit clone https://github.com/dono/kit-x.git D:/Dev/AI/kit-x\n", t)
+        self.assertIn("cd D:/Dev/AI/kit-x", t)
+        self.assertIn("`~/kit-x`", t)
+        self.assertNotIn("descompacte", t)
+
+
+@unittest.skipUnless(os.path.isdir(os.path.join(REPO, ".git")), "o pacote nao e repositorio git")
+class Publicar(unittest.TestCase):
+    AUTOR = ("Fulano", "1+fulano@users.noreply.github.com")
+
+    def setUp(self):
+        import uuid
+        self.tmp = tempfile.mkdtemp()
+        self.remoto = os.path.join(self.tmp, "kit-x.git").replace("\\", "/")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remoto], check=True)
+        # nome gerado na hora: um nome fixo estaria escrito neste arquivo, que vai no pacote
+        self.m = {"nome": "N" + uuid.uuid4().hex[:10], "clientes": {}, "sim": True}
+        self.silencio = io.StringIO()
+        sys.stdout, self.antigo = self.silencio, sys.stdout
+
+    def tearDown(self):
+        sys.stdout = self.antigo
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def publicar(self, m=None):
+        return instalar.publicar(m or self.m, url=self.remoto, autor=self.AUTOR, testar=False)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "--git-dir", self.remoto] + list(args)).decode("utf-8")
+
+    def test_primeira_publicacao_e_um_commit_do_autor_noreply(self):
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        self.assertEqual(self.git("log", "--format=%an <%ae>", "main").strip(),
+                         "Fulano <1+fulano@users.noreply.github.com>")
+        arquivos = self.git("ls-tree", "-r", "--name-only", "main").split()
+        self.assertIn("instalar.py", arquivos)
+        self.assertNotIn("maquina.json", arquivos)
+        self.assertFalse([a for a in arquivos if a.startswith("web/")])
+        readme = self.git("show", "main:README.md")
+        self.assertIn("git clone %s " % self.remoto, readme)
+        self.assertNotIn("gist.githubusercontent", readme)
+
+    def test_sem_mudanca_nao_ha_commit_novo(self):
+        self.assertEqual(self.publicar(), 0)
+        self.assertEqual(self.publicar(), 0)
+        self.assertEqual(self.git("rev-list", "--count", "main").strip(), "1")
+        self.assertIn("nada a publicar", self.silencio.getvalue())
+
+    def test_arquivo_que_saiu_da_fonte_sai_do_publico(self):
+        self.assertEqual(self.publicar(), 0)
+        clone = os.path.join(self.tmp, "clone")
+        subprocess.run(["git", "clone", "-q", self.remoto, clone], check=True)
+        instalar.gravar(os.path.join(clone, "sobra.txt"), "nao existe na fonte\n")
+        g = ["git", "-C", clone, "-c", "user.name=x", "-c", "user.email=x@x"]
+        subprocess.run(g + ["add", "-A"], check=True)
+        subprocess.run(g + ["commit", "-q", "-m", "sobra"], check=True)
+        subprocess.run(g + ["push", "-q", "origin", "HEAD:main"], check=True)
+        self.assertEqual(self.publicar(), 0)
+        self.assertNotIn("sobra.txt", self.git("ls-tree", "-r", "--name-only", "main").split())
+
+    def test_resposta_nao_nao_publica(self):
+        m = dict(self.m, sim=False)
+        orig = instalar.sim
+        instalar.sim = lambda pergunta, padrao: False
+        try:
+            self.assertEqual(self.publicar(m), 0)
+        finally:
+            instalar.sim = orig
+        self.assertIn("Nada foi publicado", self.silencio.getvalue())
+        self.assertEqual(self.git("for-each-ref").strip(), "")
+
+    def test_dado_pessoal_impede_a_publicacao(self):
+        self.assertEqual(self.publicar(dict(self.m, nome="Superpowers")), 1)
+        self.assertIn("dados pessoais", self.silencio.getvalue())
+        self.assertEqual(self.git("for-each-ref").strip(), "")
+
+
 class Remover(EdicaoNaMaquina):
     def test_remove_o_instalado_e_mantem_o_editado(self):
         silencio = io.StringIO()

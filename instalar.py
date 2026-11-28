@@ -23,6 +23,7 @@ USO
   python instalar.py --remover    desfaz a instalação (pergunta antes; o cofre fica)
   python instalar.py --gerar      regenera /demanda e qa a partir de fontes/
   python instalar.py --empacotar  zip para compartilhar, sem histórico nem dados pessoais
+  python instalar.py --publicar   leva o mesmo pacote para o repositório público (pergunta antes)
   python instalar.py --publicar-web  leva web/ para o gist público da instalação por um comando
 O Superpowers fica fixo em SUPERPOWERS_REF, no Claude e no Codex. Para atualizar,
 troque a constante, rode os testes e aplique.
@@ -1125,6 +1126,16 @@ def status(m):
             len([l for l in ler(log).splitlines() if l.startswith("=== ")]), log))
 
 
+def dono_do_remoto():
+    try:
+        url = subprocess.check_output(["git", "-C", REPO, "remote", "get-url", "origin"],
+                                      stderr=subprocess.DEVNULL).decode("utf-8").strip()
+    except Exception:
+        return None
+    dono = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?$", url)
+    return dono.group(1) if dono else None
+
+
 def identificadores_pessoais(m):
     """Tudo que identifica quem montou o kit: nome, clientes e pastas deles, identidade
     git e o dono do repositorio remoto. Nada disso pode ir no pacote."""
@@ -1151,14 +1162,9 @@ def identificadores_pessoais(m):
             if v:
                 termos.add(v)
                 termos.update(x for x in re.split(r"[\s@.]+", v) if len(x) >= 4)
-    try:
-        url = subprocess.check_output(["git", "-C", REPO, "remote", "get-url", "origin"],
-                                      stderr=subprocess.DEVNULL).decode("utf-8").strip()
-        dono = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?$", url)
-        if dono:
-            termos.add(dono.group(1))
-    except Exception:
-        pass
+    dono = dono_do_remoto()
+    if dono:
+        termos.add(dono)
     # pedacos de e-mail que sao provedores, nao pessoas (inclusive o noreply do GitHub,
     # <id>+<login>@users.noreply.github.com, cujo pedaco pessoal e o <id>+<login>); e os
     # caminhos padrao que o proprio kit sugere (D:/Dev/AI/segundo-cerebro e acima)
@@ -1214,6 +1220,7 @@ def preparar_pacote(pasta):
     readme = os.path.join(pasta, "README.md")
     if os.path.isfile(readme):
         texto = BLOCO_WEB.sub("", ler(readme))
+        texto = texto.replace("### 1. Clone o repositório", "### 1. Descompacte o pacote")
         gravar(readme, re.sub(r"(?m)^git clone \S+ (\S+)$",
                               r"# descompacte o pacote numa pasta, por exemplo \1, e entre nela",
                               texto))
@@ -1238,52 +1245,61 @@ def achar_pessoais(pasta, termos):
     return achados
 
 
-def empacotar(m, destino=None, testar=True):
-    """Gera um zip do kit, do ultimo commit, sem historico e sem nada que identifique
-    quem o montou. Recusa gerar se achar dado pessoal ou se os testes falharem."""
+def montar_pacote(m, tmp, testar=True):
+    """Exporta o ultimo commit para tmp/dev-ai-setup, tira o que e pessoal e confere.
+    Devolve (pasta, commit, termos verificados), ou None com o motivo ja impresso."""
     import tarfile
-    import tempfile
-    import zipfile
     if not os.path.isdir(os.path.join(REPO, ".git")):
-        print("  !!     --empacotar precisa rodar no repositorio git do kit, nao num pacote")
-        return 1
+        print("  !!     o comando precisa rodar no repositorio git do kit, nao num pacote")
+        return None
     sujo = subprocess.check_output(["git", "-C", REPO, "status", "--porcelain"]).decode().strip()
     if sujo:
         print("  aviso  ha alteracao nao commitada; o pacote sai do ultimo commit, sem ela")
     commit = subprocess.check_output(["git", "-C", REPO, "rev-parse", "--short", "HEAD"]).decode().strip()
-    tmp = tempfile.mkdtemp(prefix="dev-ai-setup-")
     pasta = os.path.join(tmp, "dev-ai-setup")
+    os.makedirs(pasta)
+    arq = subprocess.run(["git", "-C", REPO, "archive", "--format=tar", "HEAD"],
+                         capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(arq)) as tar:
+        try:
+            tar.extractall(pasta, filter="data")
+        except TypeError:
+            # Python sem o filtro, como o 3.9 das Command Line Tools do macOS
+            tar.extractall(pasta)
+    preparar_pacote(pasta)
+
+    termos = identificadores_pessoais(m)
+    achados = achar_pessoais(pasta, termos)
+    if achados:
+        print("  !!     o pacote citaria dados pessoais; nada foi gerado:")
+        for a in achados:
+            print("         " + a)
+        return None
+
+    if testar:
+        r = subprocess.run([sys.executable, "-m", "unittest", "discover", "tests"],
+                           cwd=pasta, capture_output=True, text=True)
+        if r.returncode != 0:
+            print("  !!     os testes falharam dentro do pacote; nada foi gerado:")
+            print(r.stderr[-2000:])
+            return None
+    for raiz, pastas, _ in os.walk(pasta):
+        for d in [d for d in pastas if d == "__pycache__"]:
+            shutil.rmtree(os.path.join(raiz, d), ignore_errors=True)
+    return pasta, commit, termos
+
+
+def empacotar(m, destino=None, testar=True):
+    """Gera um zip do kit, do ultimo commit, sem historico e sem nada que identifique
+    quem o montou. Recusa gerar se achar dado pessoal ou se os testes falharem."""
+    import tempfile
+    import zipfile
+    tmp = tempfile.mkdtemp(prefix="dev-ai-setup-")
     try:
-        os.makedirs(pasta)
-        arq = subprocess.run(["git", "-C", REPO, "archive", "--format=tar", "HEAD"],
-                             capture_output=True, check=True).stdout
-        with tarfile.open(fileobj=io.BytesIO(arq)) as tar:
-            try:
-                tar.extractall(pasta, filter="data")
-            except TypeError:
-                # Python sem o filtro, como o 3.9 das Command Line Tools do macOS
-                tar.extractall(pasta)
-        preparar_pacote(pasta)
-
-        termos = identificadores_pessoais(m)
-        achados = achar_pessoais(pasta, termos)
-        if achados:
-            print("  !!     o pacote citaria dados pessoais; nada foi gerado:")
-            for a in achados:
-                print("         " + a)
+        montado = montar_pacote(m, tmp, testar)
+        if not montado:
             return 1
-
-        if testar:
-            r = subprocess.run([sys.executable, "-m", "unittest", "discover", "tests"],
-                               cwd=pasta, capture_output=True, text=True)
-            if r.returncode != 0:
-                print("  !!     os testes falharam dentro do pacote; nada foi gerado:")
-                print(r.stderr[-2000:])
-                return 1
-        for raiz, pastas, _ in os.walk(pasta):
-            for d in [d for d in pastas if d == "__pycache__"]:
-                shutil.rmtree(os.path.join(raiz, d), ignore_errors=True)
-
+        pasta, commit, termos = montado
         destino = destino or os.path.join(REPO, "dist", "dev-ai-setup-%s-%s.zip"
                                           % (time.strftime("%Y%m%d"), commit))
         if not os.path.isdir(os.path.dirname(destino)):
@@ -1297,6 +1313,107 @@ def empacotar(m, destino=None, testar=True):
                     n += 1
         print("  ok     %s" % destino)
         print("         %d arquivos, commit %s, %d termos pessoais verificados" % (n, commit, len(termos)))
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# so o nome: o dono vem do origin na hora, porque o login escrito aqui iria no pacote
+NOME_PUBLICO = "dev-ai-kit"
+
+
+def readme_publico(texto, url):
+    """Do README do pacote para o do repositorio publico: o titulo e o passo 1, que no
+    pacote manda descompactar, passam a apontar para o clone publico."""
+    nome = re.sub(r"\.git$", "", url.rstrip("/").replace("\\", "/").rsplit("/", 1)[-1])
+    texto = re.sub(r"\A# .*", "# " + nome, texto)
+    fim_intro = texto.index("\n\n", texto.index("\n\n") + 2)
+    texto = (texto[:fim_intro] + " Dentro da máquina, o kit se chama `dev-ai-setup` "
+             "(pastas de backup, estado e instruções)." + texto[fim_intro:])
+    texto = texto.replace("### 1. Descompacte o pacote", "### 1. Clone o repositório")
+    texto = re.sub(r"(?m)^# descompacte o pacote numa pasta, por exemplo (\S+), e entre nela$",
+                   lambda mt: "git clone %s %s" % (url, mt.group(1)), texto)
+    return texto.replace("D:/Dev/AI/dev-ai-setup", "D:/Dev/AI/" + nome).replace(
+        "`~/dev-ai-setup`", "`~/%s`" % nome)
+
+
+def espelhar(origem, destino):
+    """destino passa a ter exatamente o conteudo de origem, menos o .git dele: o que
+    sumiu da fonte some tambem, que copiar por cima nao faria."""
+    for item in os.listdir(destino):
+        if item == ".git":
+            continue
+        p = os.path.join(destino, item)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
+    for item in os.listdir(origem):
+        p = os.path.join(origem, item)
+        if os.path.isdir(p):
+            shutil.copytree(p, os.path.join(destino, item))
+        else:
+            shutil.copy2(p, destino)
+
+
+def autor_publico():
+    """(nome, e-mail noreply do GitHub) para o commit publico, sem expor e-mail real."""
+    try:
+        nome = subprocess.check_output(["git", "-C", REPO, "config", "user.name"]).decode("utf-8").strip()
+        email = subprocess.check_output(
+            ["gh", "api", "user", "--jq", '"\\(.id)+\\(.login)@users.noreply.github.com"'],
+            stderr=subprocess.DEVNULL).decode("utf-8").strip()
+    except Exception:
+        return None
+    return (nome, email) if nome and email else None
+
+
+def publicar(m, url=None, autor=None, testar=True):
+    """Leva o pacote do ultimo commit para o repositorio publico: mesmas checagens do
+    --empacotar, espelho num clone temporario, um commit por versao e push."""
+    import tempfile
+    if not url:
+        dono = dono_do_remoto()
+        if not dono:
+            print("  !!     sem remoto origin no GitHub: nao da para saber o dono do repositorio publico")
+            return 1
+        url = "https://github.com/%s/%s.git" % (dono, NOME_PUBLICO)
+    autor = autor or autor_publico()
+    if not autor:
+        print("  !!     falta o git user.name ou o login do gh (gh auth login) para o autor do commit")
+        return 1
+    tmp = tempfile.mkdtemp(prefix="dev-ai-setup-")
+    try:
+        montado = montar_pacote(m, tmp, testar)
+        if not montado:
+            return 1
+        pasta, commit, termos = montado
+        readme = os.path.join(pasta, "README.md")
+        if os.path.isfile(readme):
+            gravar(readme, readme_publico(ler(readme), url))
+        clone = os.path.join(tmp, "publico")
+        r = subprocess.run(["git", "clone", "-q", url, clone], capture_output=True, text=True)
+        if r.returncode != 0:
+            print("  !!     nao deu para clonar %s:\n%s" % (url, r.stderr.strip()))
+            return 1
+        espelhar(pasta, clone)
+        git = ["git", "-C", clone, "-c", "user.name=" + autor[0], "-c", "user.email=" + autor[1]]
+        subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
+        if not subprocess.check_output(git + ["status", "--porcelain"]).strip():
+            print("  ok     %s ja tem o conteudo do commit %s; nada a publicar" % (url, commit))
+            return 0
+        print(subprocess.check_output(git + ["diff", "--cached", "--stat"]).decode("utf-8", "replace").rstrip())
+        print("  autor  %s <%s>, %d termos pessoais verificados" % (autor[0], autor[1], len(termos)))
+        if not (m.get("sim") or sim("Publicar em %s?" % url, False)):
+            print("Nada foi publicado.")
+            return 0
+        subprocess.run(git + ["commit", "-q", "-m", "Versao gerada do commit %s do kit" % commit],
+                       check=True, capture_output=True)
+        r = subprocess.run(git + ["push", "-q", "origin", "HEAD:main"], capture_output=True, text=True)
+        if r.returncode != 0:
+            print("  !!     o push falhou:\n%s" % r.stderr.strip())
+            return 1
+        print("  ok     publicado em %s (commit %s do kit)" % (url, commit))
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -2243,6 +2360,8 @@ def main():
             return alternar_pecas(m, a.startswith("--ligar="), a.split("=", 1)[1])
     if "--empacotar" in args:
         return empacotar(m)
+    if "--publicar" in args:
+        return publicar(m)
     if "--publicar-web" in args:
         return publicar_web()
     if "--testar-mcp" in args:

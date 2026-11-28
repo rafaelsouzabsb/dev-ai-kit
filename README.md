@@ -36,6 +36,7 @@ Configuração do Claude Code, do Codex, do Cursor e do GitHub Copilot que uso e
 
 Funciona no Windows, no macOS e no Linux.
 
+
 ### 1. Clone o repositório
 
 ```bash
@@ -177,6 +178,7 @@ Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que f
 | `--desligar=` / `--ligar=` | Desliga ou religa peças, sem desinstalar. |
 | `--testar-mcp` | Testa o Context7 e o MarkItDown falando o protocolo MCP de verdade. |
 | `--empacotar` | Gera um zip do kit para outra pessoa, sem dado pessoal. |
+| `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público. |
 | `--publicar-web` | Publica no gist os scripts de `web/`. |
 
 ## Atualizar uma máquina
@@ -312,6 +314,23 @@ Gera `dist/dev-ai-setup-<data>-<commit>.zip` a partir do último commit. Altera�
 - sem o `git clone` do repositório privado nem a instalação pela web no README.
 
 Antes de gerar, o comando procura no pacote o seu nome, os clientes e as pastas deles, a identidade do git e o dono do repositório remoto. Também roda os testes dentro do pacote. Se achar algum desses dados, ou se um teste falhar, ele não gera nada e lista o que encontrou.
+
+### Publicar no repositório público
+
+O repositório público `dev-ai-kit` é o conteúdo do `--empacotar`, sem histórico, com um commit por versão. Este repositório continua sendo a fonte: a mudança é feita aqui, commitada, e depois publicada.
+
+```bash
+python instalar.py --publicar
+```
+
+O comando:
+1. monta o pacote do último commit, com a mesma checagem de dado pessoal e os mesmos testes do `--empacotar`, e para se algum falhar;
+2. ajusta o README para quem chega pelo repositório público: o título vira `dev-ai-kit` e o passo 1 manda cloná-lo, no lugar de descompactar o pacote;
+3. clona o repositório público numa pasta temporária e **espelha** o pacote nele, então o que saiu da fonte também sai de lá;
+4. mostra o `git diff --stat` e pergunta se publica (Não é o padrão; `--sim` publica sem perguntar);
+5. faz um commit "Versao gerada do commit `<commit>` do kit", com o seu `user.name` e o e-mail noreply do GitHub (`<id>+<login>@users.noreply.github.com`, lido do `gh`), e o push na `main`.
+
+Sem mudança desde a última publicação, ele avisa e não faz commit. O repositório público fica em `https://github.com/<dono do origin>/dev-ai-kit` (`NOME_PUBLICO` no `instalar.py`), e o push usa a credencial do git da máquina (`gh auth setup-git`). Issue ou PR aberto lá tem de ser portado à mão para cá: o público é só saída.
 
 ## Como funciona
 
