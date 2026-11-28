@@ -1,0 +1,6 @@
+interface:
+  display_name: "Demanda"
+  short_description: "Triagem de tamanho e caminho de execução de uma demanda"
+
+policy:
+  allow_implicit_invocation: false

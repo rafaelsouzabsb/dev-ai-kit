@@ -1,0 +1,2285 @@
+# -*- coding: utf-8 -*-
+"""Instalador do dev-ai-setup: orquestrador, /demanda, agente qa e segundo cérebro.
+
+O repositório é a fonte. O instalador renderiza os arquivos para esta máquina
+(caminho do cofre e mapa de clientes) e os copia para ~/.claude e para o _SISTEMA
+do cofre. Notas do cofre nunca entram nem saem por aqui.
+
+USO
+  python instalar.py              mostra o que mudaria, sem gravar
+  python instalar.py --diff       idem, com o diff completo de cada arquivo
+  python instalar.py --aplicar    grava, com backup de tudo que sobrescreve
+  python instalar.py --coletar    traz para o repositório o que foi editado no lugar
+
+  --com-cofre / --sem-cofre       responde de antemão se o segundo cérebro entra
+  --forcar                        sobrescreve também o que foi editado na máquina
+  --sim                           instala sem perguntar o que falta (CLIs, Node, Playwright)
+  python instalar.py --cliente=nome=pasta[;pasta]   liga pastas a um cliente (nenhum = sem cliente)
+                  [--niveis=2]    os projetos ficam dentro de uma pasta por cliente final
+  python instalar.py --status     versão do kit instalada, plugins, peças desligadas e erros
+  python instalar.py --testar-mcp prova que o Context7 responde e que o MarkItDown converte
+  python instalar.py --desligar=peca[,peca]   desliga sem desinstalar; --ligar= religa
+                  peças: segundo-cerebro, compactacao, orquestrador, superpowers, guarda
+  python instalar.py --remover    desfaz a instalação (pergunta antes; o cofre fica)
+  python instalar.py --gerar      regenera /demanda e qa a partir de fontes/
+  python instalar.py --empacotar  zip para compartilhar, sem histórico nem dados pessoais
+  python instalar.py --publicar-web  leva web/ para o gist público da instalação por um comando
+O Superpowers fica fixo em SUPERPOWERS_REF, no Claude e no Codex. Para atualizar,
+troque a constante, rode os testes e aplique.
+
+Na primeira vez o instalador pergunta se o segundo cérebro (cofre, hooks e
+Obsidian) deve ser configurado e, se sim, a pasta do cofre e os clientes. As
+respostas ficam em maquina.json (fora do git); quem preferir pode preenchê-lo
+antes, a partir de maquina.example.json. Sem o segundo cérebro, entram o
+orquestrador, o /demanda, o agente qa e as regras em ~/.claude/regras.
+"""
+import difflib
+import glob
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import plataforma
+
+REPO = os.path.dirname(os.path.abspath(__file__))
+HOME = os.path.expanduser("~")
+CLAUDE = os.path.join(HOME, ".claude")
+HOOKDIR = os.path.join(CLAUDE, "hooks", "segundo-cerebro")
+GUARDADIR = os.path.join(CLAUDE, "hooks", "guarda")
+CONFIG = os.path.join(HOOKDIR, "config.json")
+ESTADO = os.path.join(CLAUDE, "dev-ai-setup.json")
+REGRAS_LOCAL = os.path.join(CLAUDE, "regras")
+SETTINGS = os.path.join(CLAUDE, "settings.json")
+CODEX = os.path.join(HOME, ".codex")
+AGENTSMD = os.path.join(CODEX, "AGENTS.md")
+AGENTS_SKILLS = os.path.join(HOME, ".agents", "skills")
+CODEX_HOOKS = os.path.join(CODEX, "hooks.json")
+CURSOR = os.path.join(HOME, ".cursor")
+COPILOT = os.path.join(HOME, ".copilot")
+VSCODE_SETTINGS = plataforma.vscode_settings()
+FERRAMENTAS = ("claude", "codex", "cursor", "copilot")
+PYTHON_CMD = "python" if os.name == "nt" else "python3"
+LANCADOR = os.path.join(HOOKDIR, plataforma.nome_lancador())
+CLAUDE_JSON = os.path.join(HOME, ".claude.json")
+BACKUP = os.path.join(CLAUDE, "backups", "dev-ai-setup", time.strftime("%Y%m%d-%H%M%S"))
+BLOCO_SC = re.compile(r"<!-- segundo-cerebro:inicio -->.*?<!-- segundo-cerebro:fim -->\n?", re.S)
+BLOCO_ORQ = re.compile(r"<!-- orquestrador:inicio -->.*?<!-- orquestrador:fim -->\n?", re.S)
+# Lido tambem pelos hooks (sc_common.PECAS_PATH). Fica fora do ESTADO, que o --aplicar e o
+# instalar-copilot.ps1 regravam do zero, e sobrevive ao --remover.
+PECAS_ARQ = os.path.join(CLAUDE, "dev-ai-setup-pecas.json")
+# identifica o handler da guarda no settings.json, para trocar e remover so o dele
+GUARDA_MARCA = "hooks/guarda/guarda.py"
+PECAS = ("segundo-cerebro", "compactacao", "orquestrador", "superpowers", "guarda")
+
+CONFIG_PADRAO = {
+    "pasta_indices": u"00 - ÍNDICES",
+    "leitura_automatica": True,
+    "registro_automatico": True,
+    "commit_automatico": True,
+    "sincronizar_agents": True,
+    "min_acoes_para_registrar": 2,
+    "max_chars_indices": 24000,
+    "max_chars_roster": 4000,
+    "max_chars_linha": 120,
+    "ordem_indices": ["preferencias", "decisoes", "projetos", "stack", "padroes", "aprendizados"],
+    "_comentario": "clientes: nome do cliente -> pastas dos projetos dele, usado para filtrar o que "
+                   "entra no contexto. Caminho fora do mapa = cliente desconhecido: entra o escopo "
+                   "global + o roster de titulos de todos os clientes.",
+}
+
+CATEGORIAS = [
+    (u"00 - ÍNDICES", u"Índices, lidos primeiro, sempre", "7f8ea3"),
+    (u"01 - PADRÕES", u"Padrões técnicos que funcionaram, ou que foram rejeitados", "43a047"),
+    (u"02 - DECISÕES", u"Decisões tomadas e o raciocínio por trás", "1e88e5"),
+    (u"03 - PREFERÊNCIAS", u"Estilo, ferramentas, forma de trabalhar", "8e24aa"),
+    (u"04 - PROJETOS", u"Uma nota por projeto, que é o índice daquele projeto", "fb8c00"),
+    (u"05 - STACK", u"Tecnologias e versões usadas em cada projeto", "00acc1"),
+    (u"06 - APRENDIZADOS", u"Lições transversais, úteis em projetos futuros", "fdd835"),
+]
+
+SUPERPOWERS_REF = "v7.0.2"  # mesma versao no Claude e no Codex; troque aqui para atualizar
+SUPERPOWERS_MKT = {"source": {"source": "github", "repo": "obra/superpowers",
+                              "ref": SUPERPOWERS_REF}}
+
+
+# ------------------------------------------------------------------ util
+
+def ler(path):
+    with io.open(path, encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def gravar(path, conteudo):
+    d = os.path.dirname(path)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(conteudo)
+
+
+def backup(path, rotulo):
+    if os.path.isfile(path):
+        destino = os.path.join(BACKUP, rotulo)
+        # dois passos do mesmo --aplicar no mesmo arquivo (config.toml do Codex): o
+        # backup que vale e o do original, nao o do arquivo ja mexido pelo primeiro
+        if os.path.isfile(destino):
+            return
+        if not os.path.isdir(os.path.dirname(destino)):
+            os.makedirs(os.path.dirname(destino))
+        shutil.copy2(path, destino)
+
+
+MAQUINA = os.path.join(REPO, "maquina.json")
+COFRE_PADRAO = plataforma.cofre_padrao()
+
+
+def resposta(pergunta):
+    try:
+        return input(pergunta).strip()
+    except EOFError:
+        sys.exit("\nSem resposta. Preencha o maquina.json (veja maquina.example.json) "
+                 "ou rode com --sem-cofre.")
+
+
+def sim(pergunta, padrao):
+    r = resposta(pergunta + (" [S/n] " if padrao else " [s/N] ")).lower()
+    return padrao if not r else r in ("s", "sim", "y", "yes")
+
+
+def caminho_digitado(texto):
+    """Caminho como a pessoa digitou: aspas, ~ e barra invertida resolvidos."""
+    texto = texto.strip().strip('"').strip("'")
+    if not texto:
+        return ""
+    return os.path.expanduser(texto).replace("\\", "/").rstrip("/")
+
+
+def perguntar_pasta():
+    while True:
+        p = caminho_digitado(resposta("Pasta do cofre [%s]: " % COFRE_PADRAO)) or COFRE_PADRAO
+        if not os.path.isabs(p):
+            print("  Use um caminho completo, como %s." % COFRE_PADRAO)
+            continue
+        avisos = []
+        if " " in p:
+            avisos.append("tem espaco")
+        if any(ord(c) > 127 for c in p):
+            avisos.append("tem acento")
+        if os.path.isdir(p) and os.listdir(p) and not os.path.isdir(
+                os.path.join(p, CATEGORIAS[0][0])):
+            avisos.append("a pasta ja existe, tem arquivos e nao parece um cofre")
+        if os.path.isdir(os.path.join(p, CATEGORIAS[0][0])):
+            print("  Cofre existente: sera aproveitado, sem tocar em notas nem indices.")
+        if not avisos or sim("  Atencao: %s. Usar mesmo assim?" % ", ".join(avisos), False):
+            return p
+
+
+def perguntar_clientes(niveis=None):
+    print("Clientes: cada um isola as notas dos projetos que vivem nas pastas dele.")
+    print("Caminho fora do mapa recebe so o que e global.")
+    clientes = {}
+    while True:
+        if clientes:
+            nome = resposta("  Outro cliente? Nome, ou Enter para terminar: ").lower()
+        else:
+            nome = resposta("  Nome do cliente (ex.: cliente-a, pessoal): ").lower()
+        if not nome:
+            if clientes:
+                return clientes
+            print("  Informe ao menos um (por exemplo pessoal, com a pasta dos seus projetos).")
+            continue
+        if not re.match(r"^[a-z0-9-]+$", nome):
+            print("  Use so letras minusculas sem acento, numeros e hifen.")
+            continue
+        if nome in clientes:
+            print("  %s ja foi informado." % nome)
+            continue
+        pastas = [caminho_digitado(x) for x in
+                  resposta("  Pastas dos projetos de %s (separe por ;): " % nome).split(";")]
+        pastas = [x for x in pastas if x]
+        if not pastas:
+            print("  Informe ao menos uma pasta.")
+            continue
+        relativas = [x for x in pastas if not os.path.isabs(x)]
+        if relativas:
+            print("  Use caminho completo: %s" % "; ".join(relativas))
+            continue
+        clientes[nome] = pastas
+        print("  ok     %s: %s" % (nome, "; ".join(pastas)))
+        r = resposta("  Os projetos de %s ficam direto nessas pastas (1) ou dentro de uma "
+                     "pasta por cliente final (2)? [1]: " % nome)
+        if r.strip() == "2" and niveis is not None:
+            niveis[nome] = 2
+
+
+def perguntar_maquina():
+    print("-" * 70)
+    while True:
+        cofre = perguntar_pasta()
+        niveis = {}
+        clientes = perguntar_clientes(niveis)
+        print("-" * 70)
+        print("Cofre:    %s" % cofre)
+        for nome, pastas in clientes.items():
+            print("Cliente:  %-10s %s" % (nome, "; ".join(pastas)))
+        if sim("Confirmar?", True):
+            break
+    gravar(MAQUINA, json.dumps(dict((json.loads(ler(MAQUINA)) if os.path.isfile(MAQUINA) else {}),
+                               segundo_cerebro=True, cofre=cofre, clientes=clientes,
+                               niveis=niveis),
+                               ensure_ascii=False, indent=2) + "\n")
+    print("Respostas salvas em maquina.json (fica fora do git).")
+    print("-" * 70)
+    return cofre, clientes, niveis
+
+
+def detectar(args):
+    """Ferramentas desta maquina. --ferramentas=claude,codex fixa a lista."""
+    for a in args:
+        if a.startswith("--ferramentas="):
+            escolha = {x.strip() for x in a.split("=", 1)[1].split(",") if x.strip()}
+            invalidas = escolha - set(FERRAMENTAS)
+            if invalidas:
+                sys.exit("Ferramenta desconhecida: %s (use %s)" % (
+                    ", ".join(sorted(invalidas)), ", ".join(FERRAMENTAS)))
+            return escolha
+    achadas = set()
+    if os.path.isdir(CLAUDE) or shutil.which("claude"):
+        achadas.add("claude")
+    if os.path.isdir(CODEX):
+        achadas.add("codex")
+    if os.path.isdir(CURSOR) or shutil.which("cursor"):
+        achadas.add("cursor")
+    if os.path.isdir(COPILOT) or shutil.which("copilot"):
+        achadas.add("copilot")
+    return achadas
+
+
+def tem(m, ferramenta):
+    if m.get("ferramentas") is None:
+        m["ferramentas"] = detectar(set())
+    return ferramenta in m["ferramentas"]
+
+
+def maquina(args):
+    m = _maquina(args)
+    m["ferramentas"] = detectar(args)
+    m["desligadas"] = ler_desligadas()
+    return m
+
+
+def ler_desligadas():
+    try:
+        return set(json.loads(ler(PECAS_ARQ)).get("desligadas") or [])
+    except Exception:
+        return set()
+
+
+def desligada(m, peca):
+    return peca in (m.get("desligadas") or ())
+
+
+def _maquina(args):
+    """Decide se o segundo cérebro entra e, se entra, o cofre e os clientes."""
+    if os.path.isfile(CONFIG):
+        cfg = json.loads(ler(CONFIG))
+        return {"sc": True, "cofre": cfg["vault"], "clientes": cfg["clientes"], "cfg": cfg}
+    mq = json.loads(ler(MAQUINA)) if os.path.isfile(MAQUINA) else {}
+    if "--com-cofre" in args:
+        sc = True
+    elif "--sem-cofre" in args:
+        sc = False
+    elif os.path.isfile(ESTADO):
+        sc = bool(json.loads(ler(ESTADO)).get("segundo_cerebro"))
+    elif mq:
+        sc = mq.get("segundo_cerebro", "cofre" in mq)
+    else:
+        sc = sim("Configurar o segundo cerebro (cofre, hooks e Obsidian)?", True)
+        if not sc:
+            gravar(MAQUINA, json.dumps(dict(mq, segundo_cerebro=False)) + "\n")
+    if not sc:
+        return {"sc": False, "cofre": None, "clientes": {}, "cfg": None}
+    if "cofre" in mq:
+        return {"sc": True, "cofre": mq["cofre"], "clientes": mq.get("clientes", {}),
+                "niveis": mq.get("niveis") or {}, "cfg": None}
+    cofre, clientes, niveis = perguntar_maquina()
+    return {"sc": True, "cofre": cofre, "clientes": clientes, "niveis": niveis, "cfg": None}
+
+
+def trocas(m):
+    # ordem importa no caminho inverso: o mais longo primeiro
+    if not m["sc"]:
+        return [("{{REGRAS_WIN}}", os.path.normpath(REGRAS_LOCAL)),
+                ("{{REGRAS}}", REGRAS_LOCAL.replace("\\", "/"))]
+    cofre, nomes = m["cofre"], list(m["clientes"])
+    return [
+        ("{{REGRAS_WIN}}", os.path.normpath(cofre + "/_SISTEMA")),
+        ("{{REGRAS}}", cofre.replace("\\", "/") + "/_SISTEMA"),
+        ("{{COFRE_WIN}}", os.path.normpath(cofre)),
+        ("{{COFRE}}", cofre.replace("\\", "/")),
+        ("{{CLIENTES}}", " | ".join(nomes)),
+        ("{{CLIENTES_CURTO}}", "|".join(nomes)),
+    ]
+
+
+def trocar_marcas(texto, m):
+    for marca, valor in trocas(m):
+        texto = texto.replace(marca, valor)
+    return texto
+
+
+def renderizar(texto, m):
+    texto = trocar_marcas(texto, m)
+    if not m["sc"]:
+        texto = BLOCO_SC.sub("", texto).strip("\n") + "\n"
+    if desligada(m, "orquestrador"):
+        texto = BLOCO_ORQ.sub("", texto)
+    return texto
+
+
+# Onde os marcadores de cliente aparecem nos arquivos. Desfazer por troca simples
+# corrompe texto quando ha um cliente so: com "pessoal", "Dado pessoal" viraria
+# "Dado {{CLIENTES}}". Por isso o caminho inverso so troca nestes contextos.
+CONTEXTO_CLIENTES = {
+    "{{CLIENTES}}": (r"(?<=\[)", r"(?= \| todos\])"),
+    "{{CLIENTES_CURTO}}": (r"(?<=\[<)", r"(?=(?:\|todos)?>\])"),
+}
+
+
+def ambiguo(m):
+    """No Mac e no Linux o caminho nativo e o com barra sao o mesmo texto."""
+    t = dict(trocas(m))
+    return any(t[k] == t.get(k.replace("_WIN", "")) for k in t if k.endswith("_WIN}}"))
+
+
+def desrenderizar(texto, m, original=None):
+    """Volta o arquivo instalado para o do repositorio. Com o original, desfaz tambem o
+    que e ambiguo nesta maquina."""
+    if original is not None and ambiguo(m):
+        return desrenderizar_guiado(texto, m, original)
+    return desrenderizar_simples(texto, m)
+
+
+def desrenderizar_guiado(texto, m, original):
+    # Quando {{COFRE}} e {{COFRE_WIN}} viram o mesmo texto, so o original sabe qual havia.
+    # Linha que nao mudou volta como estava; linha nova ou editada usa o marcador comum.
+    orig = original.splitlines(True)
+    atual = texto.splitlines(True)
+    sm = difflib.SequenceMatcher(None, [trocar_marcas(x, m) for x in orig], atual,
+                                 autojunk=False)
+    saida = []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            saida.extend(orig[i1:i2])
+        else:
+            saida.append(desrenderizar_simples("".join(atual[j1:j2]), m))
+    return "".join(saida)
+
+
+def desrenderizar_simples(texto, m):
+    valores = dict(trocas(m))
+    for marca, valor in trocas(m):
+        # marcador _WIN com o mesmo valor do comum: o comum e o que se escreve no repo
+        if marca.endswith("_WIN}}") and valores.get(marca.replace("_WIN", "")) == valor:
+            continue
+        if marca in CONTEXTO_CLIENTES:
+            antes, depois = CONTEXTO_CLIENTES[marca]
+            texto = re.sub(antes + re.escape(valor) + depois, marca, texto)
+        else:
+            texto = texto.replace(valor, marca)
+    return texto
+
+
+# Arquivos gerados a partir de uma fonte unica, em fontes/. Trechos de uma ferramenta so
+# ficam entre <!-- claude --> ... <!-- /claude --> ou <!-- codex --> ... <!-- /codex -->.
+FONTES = {
+    "fontes/demanda.md": {"claude": "claude/skills/demanda/SKILL.md",
+                          "agentes": "agentes/skills/demanda/SKILL.md"},
+    "fontes/qa.md": {"claude": "claude/agents/qa.md", "codex": "codex/agents/qa.toml",
+                     "cursor": "cursor/agents/qa.md", "copilot": "copilot/agents/qa.agent.md"},
+}
+GERADOS = {destino for saidas in FONTES.values() for destino in saidas.values()}
+
+
+def para_ferramenta(texto, ferramenta):
+    saida, dentro = [], None
+    for linha in texto.split("\n"):
+        marca = re.match(r"^<!-- (/?)(claude|agentes|codex|cursor|copilot) -->$", linha.strip())
+        if marca:
+            dentro = None if marca.group(1) else marca.group(2)
+            continue
+        if dentro is None or dentro == ferramenta:
+            saida.append(linha)
+    return "\n".join(saida)
+
+
+def gerar(gravar_arquivos):
+    """Devolve os arquivos gerados que estao diferentes da fonte (e grava, se pedido)."""
+    desatualizados = []
+    for fonte, saidas in FONTES.items():
+        texto = ler(os.path.join(REPO, fonte))
+        for ferramenta, destino in saidas.items():
+            novo = para_ferramenta(texto, ferramenta)
+            caminho = os.path.join(REPO, destino)
+            if not os.path.isfile(caminho) or ler(caminho) != novo:
+                desatualizados.append(destino)
+                if gravar_arquivos:
+                    gravar(caminho, novo)
+    return desatualizados
+
+
+def mapa(m):
+    """(arquivo no repo, destino na máquina, rótulo do backup)."""
+    pares = []
+    base = os.path.join(REPO, "claude")
+    for d, _, arquivos in os.walk(base):
+        if "__pycache__" in d or os.path.basename(d) == "state":
+            continue
+        # os scripts dos hooks servem a todas as ferramentas; o resto de claude/ so ao Claude
+        if "segundo-cerebro" in d:
+            if not m["sc"]:
+                continue
+        elif not tem(m, "claude"):
+            continue
+        for a in sorted(arquivos):
+            origem = os.path.join(d, a)
+            rel = os.path.relpath(origem, base)
+            pares.append((origem, os.path.join(CLAUDE, rel), "claude/" + rel.replace("\\", "/")))
+    base = os.path.join(REPO, "cofre")
+    if m["sc"]:
+        for d, _, arquivos in os.walk(base):
+            for a in sorted(arquivos):
+                origem = os.path.join(d, a)
+                rel = os.path.relpath(origem, base)
+                pares.append((origem, os.path.join(m["cofre"], rel),
+                              "cofre/" + rel.replace("\\", "/")))
+    else:
+        for a in ("REGRAS-TRABALHO.md", "REGRAS-CODIGO.md"):
+            pares.append((os.path.join(base, "_SISTEMA", a), os.path.join(REGRAS_LOCAL, a),
+                          "regras/" + a))
+    # ~/.agents/skills e lido por Codex, Cursor e Copilot; cada um tem a sua pasta de agentes
+    outras = [(("agentes", "skills"), AGENTS_SKILLS,
+               any(tem(m, f) for f in ("codex", "cursor", "copilot"))),
+              (("codex", "agents"), os.path.join(CODEX, "agents"), tem(m, "codex")),
+              (("cursor", "agents"), os.path.join(CURSOR, "agents"), tem(m, "cursor")),
+              (("cursor", "skills"), os.path.join(CURSOR, "skills"),
+               tem(m, "cursor") and m["sc"]),
+              (("copilot", "agents"), os.path.join(COPILOT, "agents"), tem(m, "copilot"))]
+    for partes, destino_base, ativo in outras:
+        if not ativo:
+            continue
+        base = os.path.join(REPO, *partes)
+        for d, _, arquivos in os.walk(base):
+            for a in sorted(arquivos):
+                origem = os.path.join(d, a)
+                rel = os.path.relpath(origem, base)
+                pares.append((origem, os.path.join(destino_base, rel),
+                              "%s/%s" % ("/".join(partes), rel.replace("\\", "/"))))
+    return pares
+
+
+# ------------------------------------------------------------------ settings
+
+def python_exe():
+    """Python para os hooks: o do sistema, nunca o de um venv que pode sumir."""
+    if sys.prefix != sys.base_prefix:
+        for nome in ("python.exe", os.path.join("bin", "python3")):
+            cand = os.path.join(sys.base_prefix, nome)
+            if os.path.isfile(cand):
+                return cand
+    return sys.executable
+
+
+def cmd_hook(script):
+    if os.name != "nt":
+        return comando_sh(script)
+    return cmd_python(os.path.join(HOOKDIR, script))
+
+
+def cmd_python(caminho):
+    # caminho absoluto primeiro: o "python" do PATH pode ser o atalho da Microsoft
+    # Store, que nao roda nada. O PATH fica so de reserva se o Python mudar de lugar.
+    p = caminho.replace("\\", "/")
+    py = python_exe().replace("\\", "/")
+    return ('PY="%s"; [ -x "$PY" ] || PY=$(command -v python 2>/dev/null || '
+            'command -v python3 2>/dev/null || command -v py 2>/dev/null); "$PY" "%s"' % (py, p))
+
+
+PARTES_SESSION_START = 4
+
+
+def settings_mesclado(m):
+    s = json.loads(ler(SETTINGS)) if os.path.isfile(SETTINGS) else {}
+    novo = json.loads(json.dumps(s))
+    novo["attribution"] = {"commit": "", "pr": "", "sessionUrl": False}
+    novo.setdefault("extraKnownMarketplaces", {})["superpowers-dev"] = SUPERPOWERS_MKT
+    plugins = novo.setdefault("enabledPlugins", {})
+    if desligada(m, "superpowers"):
+        plugins["superpowers@superpowers-dev"] = False
+    else:
+        plugins.setdefault("superpowers@superpowers-dev", True)
+    # Sessao parada por 1 h com mais de 200K tokens era compactada sem estar cheia (medido
+    # em 2026-11-22: de 202K a 687K numa janela de 1M). setdefault: quem religar na maquina fica.
+    novo.setdefault("idleCompaction", False)
+    # Compacta em ~75% da janela de 1M, no lugar do pedido manual de resumo e /compact.
+    novo.setdefault("autoCompactWindow", 750000)
+    hooks = novo.setdefault("hooks", {})
+    # a guarda vale com ou sem o cofre: ela trava a regra de confirmacao do REGRAS-TRABALHO
+    grupos = []
+    for g in hooks.get("PreToolUse", []):
+        resto = [h for h in g.get("hooks", []) if GUARDA_MARCA not in json.dumps(h)]
+        if resto:
+            grupos.append(dict(g, hooks=resto))
+    grupos.append({"matcher": "Bash|PowerShell|Read|Grep", "hooks": [
+        {"type": "command", "command": cmd_python(os.path.join(GUARDADIR, "guarda.py")),
+         "shell": "bash", "timeout": 10}]})
+    hooks["PreToolUse"] = grupos
+    if not m["sc"]:
+        return s, novo
+    for evento, script, msg, limite, matcher, partes in (
+            # uma entrada por parte: o teto de 10K do Claude Code vale por hook, e o
+            # contexto do segundo cerebro passa de 20 mil
+            ("SessionStart", "session_start.py", "Lendo o segundo cerebro...", 20, None,
+             PARTES_SESSION_START),
+            # hook proprio: o Claude Code mede o teto de 10K de cada hook separadamente
+            ("SessionStart", "reinjecao.py", "Devolvendo o que a compactacao guardou...", 20,
+             "compact", 1),
+            ("PreCompact", "pre_compact.py", "Guardando o essencial antes de compactar...", 30, None, 1),
+            ("PostCompact", "post_compact.py", "Guardando o resumo da compactacao...", 30, None, 1),
+            ("Stop", "stop.py", "Verificando registro no segundo cerebro...", 60, None, 1)):
+        # troca o handler do segundo cerebro (mesmo antigo) e preserva os de terceiros
+        # o comando chama o script direto (.../segundo-cerebro/stop.py) ou pelo
+        # lancador (.../segundo-cerebro/executar.sh stop.py)
+        alvo = re.compile(r"segundo-cerebro/(?:\S*\s+)?" + re.escape(script))
+        grupos = []
+        for g in hooks.get(evento, []):
+            resto = [h for h in g.get("hooks", []) if not alvo.search(json.dumps(h))]
+            if resto:
+                grupos.append(dict(g, hooks=resto))
+        args = [" --parte %d" % k for k in range(1, partes + 1)] if partes > 1 else [""]
+        grupo = {"hooks": [{"type": "command", "command": cmd_hook(script) + a,
+                            "shell": "bash", "timeout": limite, "statusMessage": msg}
+                           for a in args]}
+        if matcher:
+            grupo = dict({"matcher": matcher}, **grupo)
+        grupos.append(grupo)
+        hooks[evento] = grupos
+    perms = novo.setdefault("permissions", {})
+    allow = perms.setdefault("allow", [])
+    fwd = m["cofre"].replace("\\", "/")
+    unix = "//" + fwd[0].lower() + fwd[2:]
+    for r in ("Read(%s/**)" % unix, "Edit(%s/**)" % unix, "Read(%s/**)" % fwd, "Edit(%s/**)" % fwd):
+        if r not in allow:
+            allow.append(r)
+    addl = perms.setdefault("additionalDirectories", [])
+    if os.path.normpath(m["cofre"]) not in addl:
+        addl.append(os.path.normpath(m["cofre"]))
+    return s, novo
+
+
+# ------------------------------------------------------------------ cofre
+
+def esqueleto_cofre(cofre, aplicar):
+    faltando = []
+    for nome, _, _ in CATEGORIAS:
+        if not os.path.isdir(os.path.join(cofre, nome)):
+            faltando.append(nome)
+    idx = os.path.join(cofre, CATEGORIAS[0][0])
+    if not os.path.isfile(os.path.join(idx, u"ÍNDICE MESTRE.md")):
+        faltando.append(u"índices")
+    if not os.path.isdir(os.path.join(cofre, ".git")):
+        faltando.append("git do cofre")
+    if not faltando or not aplicar:
+        return faltando
+
+    for nome, _, _ in CATEGORIAS:
+        d = os.path.join(cofre, nome)
+        if not os.path.isdir(d):
+            os.makedirs(d)
+    mestre = [u"---\ntipo: indice\n---\n\n# \U0001f9e0 ÍNDICE MESTRE\n\n",
+              u"> Memória de longo prazo, alimentada automaticamente por Claude Code e Codex.\n",
+              u"> Este arquivo guarda ponteiros, nunca conteúdo.\n\n",
+              u"| Categoria | Índice |\n|---|---|\n"]
+    for nome, desc, _ in CATEGORIAS[1:]:
+        curto = nome.split(" - ")[1]
+        titulo = u"ÍNDICE - " + curto
+        mestre.append(u"| %s | [[%s]] |\n" % (curto.capitalize(), titulo))
+        arq = os.path.join(idx, titulo + ".md")
+        if not os.path.isfile(arq):
+            gravar(arq, u"---\ntipo: indice\ncategoria: %s\n---\n\n# ÍNDICE: %s\n\n%s\n\n"
+                        u"> Uma linha por nota: `- [[Nota]]: resumo (projetos: x)`\n"
+                        u"> Se a nota já existe, **atualize a linha**, não crie outra.\n\n"
+                        u"## Notas\n\n_(vazio)_\n\n---\n← [[ÍNDICE MESTRE]]\n"
+                        % (nome, curto, desc))
+    mestre.append(u"\n\nProtocolo completo: [[PROTOCOLO]]\n")
+    arq = os.path.join(idx, u"ÍNDICE MESTRE.md")
+    if not os.path.isfile(arq):
+        gravar(arq, u"".join(mestre))
+
+    snippet = os.path.join(cofre, ".obsidian", "snippets", "segundo-cerebro-cores.css")
+    if not os.path.isfile(snippet):
+        css = [u"/* SEGUNDO CÉREBRO: cores por categoria */\n"]
+        for nome, _, cor in CATEGORIAS:
+            css.append(u'.nav-folder-title[data-path^="%s"] { border-left: 4px solid #%s; '
+                       u'color: #%s; font-weight: 600; }\n' % (nome, cor, cor))
+            css.append(u'.nav-file-title[data-path^="%s/"] { color: #%s; }\n' % (nome, cor))
+        gravar(snippet, u"".join(css))
+        ap = os.path.join(cofre, ".obsidian", "appearance.json")
+        if not os.path.isfile(ap):
+            gravar(ap, json.dumps({"enabledCssSnippets": ["segundo-cerebro-cores"]}, indent=2))
+    gi = os.path.join(cofre, ".gitignore")
+    if not os.path.isfile(gi):
+        gravar(gi, u".obsidian/workspace.json\n.obsidian/workspace-mobile.json\n.trash/\n")
+
+    if not os.path.isdir(os.path.join(cofre, ".git")):
+        try:
+            subprocess.check_call(["git", "-C", cofre, "init", "-b", "main", "-q"])
+            for k, v in (("core.autocrlf", "false"), ("core.quotepath", "false")):
+                subprocess.check_call(["git", "-C", cofre, "config", k, v])
+        except Exception as e:
+            print("  !!   git init do cofre falhou: %r" % e)
+    return faltando
+
+
+# ------------------------------------------------------------------ obsidian
+
+def obsidian_exe():
+    return plataforma.obsidian_exe()
+
+
+def obsidian_registro():
+    return plataforma.obsidian_registro()
+
+
+def cofre_registrado(cofre):
+    try:
+        cofres = json.loads(ler(obsidian_registro())).get("vaults", {})
+    except Exception:
+        return False
+    alvo = os.path.normcase(os.path.normpath(cofre))
+    return any(os.path.normcase(os.path.normpath(v.get("path", ""))) == alvo
+               for v in cofres.values())
+
+
+def obsidian_aberto():
+    return plataforma.obsidian_aberto()
+
+
+def obsidian(m, aplicar):
+    instalado = obsidian_exe() is not None
+    registrado = cofre_registrado(m["cofre"])
+    if not aplicar:
+        if not instalado:
+            print("  novo   Obsidian (%s)" % plataforma.instalador_obsidian()[0])
+        if not registrado:
+            print("  novo   cofre aberto no Obsidian")
+        return not (instalado and registrado)
+    if not instalado:
+        rotulo, comando = plataforma.instalador_obsidian()
+        if comando:
+            print("  ...    instalando o Obsidian pelo %s" % rotulo)
+            subprocess.call(comando)
+        if obsidian_exe() is None:
+            print("  aviso  Obsidian nao instalado. Baixe em https://obsidian.md e rode de novo.")
+        else:
+            print("  ok     Obsidian instalado")
+    if registrado:
+        return
+    if obsidian_aberto():
+        print("  aviso  feche o Obsidian e rode --aplicar de novo para registrar o cofre,")
+        print("         ou abra no Obsidian: Abrir pasta como cofre -> %s"
+              % os.path.normpath(m["cofre"]))
+        return
+    arq = obsidian_registro()
+    try:
+        dados = json.loads(ler(arq)) if os.path.isfile(arq) else {}
+    except Exception:
+        print("  aviso  %s ilegivel; abra o cofre pelo Obsidian" % arq)
+        return
+    backup(arq, "obsidian/obsidian.json")
+    dados.setdefault("vaults", {})[os.urandom(8).hex()] = {
+        "path": os.path.normpath(m["cofre"]), "ts": int(time.time() * 1000), "open": True}
+    gravar(arq, json.dumps(dados))
+    print("  ok     cofre registrado no Obsidian")
+
+
+# ------------------------------------------------------------------ superpowers
+
+def run(cmd, rotulo):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        print("  !!     %s falhou: %s" % (rotulo, (r.stderr or r.stdout).strip()[:300]))
+        return False
+    return True
+
+
+def superpowers_versao():
+    """Versao do Superpowers instalada no Claude, ou None."""
+    arq = os.path.join(CLAUDE, "plugins", "installed_plugins.json")
+    try:
+        entradas = json.loads(ler(arq)).get("plugins", {}).get("superpowers@superpowers-dev")
+        return entradas[0].get("version") if entradas else None
+    except Exception:
+        return None
+
+
+def instalar_superpowers(aplicar):
+    """Leva o Superpowers do Claude para SUPERPOWERS_REF. True = algo pendente."""
+    atual, alvo = superpowers_versao(), SUPERPOWERS_REF.lstrip("v")
+    if atual == alvo:
+        return False
+    if not aplicar:
+        print("  %-6s plugin Superpowers no Claude (%s -> %s)"
+              % ("novo" if atual is None else "muda", atual or "-", alvo))
+        return True
+    claude = shutil.which("claude")
+    if not claude:
+        print("  aviso  CLI claude fora do PATH; instale pelo Claude Code:")
+        print("         /plugin marketplace add obra/superpowers#%s" % SUPERPOWERS_REF)
+        print("         /plugin install superpowers@superpowers-dev")
+        return False
+    # o add com outro ref troca a origem do marketplace; o update leva o plugin junto
+    if not run([claude, "plugin", "marketplace", "add", "obra/superpowers#" + SUPERPOWERS_REF],
+               "claude plugin marketplace add"):
+        return False
+    acao = "install" if atual is None else "update"
+    if not run([claude, "plugin", acao, "superpowers@superpowers-dev", "--scope", "user"],
+               "claude plugin " + acao):
+        return False
+    final = superpowers_versao()
+    print("  ok     Superpowers no Claude: %s" % final if final == alvo else
+          "  aviso  Superpowers no Claude ficou em %s, esperado %s" % (final, alvo))
+    return False
+
+
+# ------------------------------------------------------------------ modos
+
+def ler_estado():
+    try:
+        return json.loads(ler(ESTADO))
+    except Exception:
+        return {}
+
+
+def assinatura(texto):
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()
+
+
+def mesclar_json(caminho, alterar, criar=True):
+    """Texto novo do JSON depois de alterar(dados), ou None se nada muda. Arquivo que nao
+    e JSON puro (com comentario, por exemplo) fica como esta, com aviso."""
+    if not os.path.isfile(caminho):
+        if not criar:
+            return None
+        dados = {}
+    else:
+        try:
+            dados = json.loads(ler(caminho))
+        except Exception:
+            print("  aviso  %s nao e JSON puro; ajuste a mao" % caminho)
+            return None
+    antes = json.dumps(dados, sort_keys=True)
+    alterar(dados)
+    if json.dumps(dados, sort_keys=True) == antes and os.path.isfile(caminho):
+        return None
+    return json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
+
+
+PLAYWRIGHT = {"command": "npx", "args": ["@playwright/mcp@latest"]}
+CONTEXT7_URL = "https://mcp.context7.com/mcp"
+# versao fixa, como o Superpowers. O markitdown-mcp ainda e alfa: o pip so instala com a
+# versao exata (ou --pre), e ele ja puxa o markitdown[all] da faixa dele.
+MARKITDOWN_MCP_VERSAO = "0.0.1a8"
+MARKITDOWN_PACOTES = ["markitdown[all]==0.1.9", "markitdown-mcp==" + MARKITDOWN_MCP_VERSAO]
+
+
+def markitdown_versao():
+    """Versao do markitdown-mcp no Python dos hooks, ou None."""
+    try:
+        r = subprocess.run([python_exe(), "-c", "import importlib.metadata as m, markitdown_mcp;"
+                            "print(m.version('markitdown-mcp'))"],
+                           capture_output=True, text=True, timeout=60)
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() or None
+
+
+def mcp_servidores(playwright=True):
+    """MCP do kit no formato do Cursor. O MarkItDown so entra com o pacote instalado: sem
+    ele, o servidor registrado quebraria em toda sessao."""
+    s = {"playwright": dict(PLAYWRIGHT)} if playwright else {}
+    s["context7"] = {"url": CONTEXT7_URL}
+    if markitdown_versao():
+        s["markitdown"] = {"command": python_exe(), "args": ["-m", "markitdown_mcp"]}
+    return s
+
+
+def configs_json(m):
+    """MCP e commit sem atribuicao no Cursor e no Copilot: (destino, rotulo, texto)."""
+    saida = []
+
+    def mcp(copilot):
+        servidores = mcp_servidores()
+
+        def alterar(d):
+            atuais = d.setdefault("mcpServers", {})
+            for nome, spec in servidores.items():
+                if copilot:
+                    spec = dict(spec, type="http" if "url" in spec else "stdio", tools=["*"])
+                atuais.setdefault(nome, spec)
+        return alterar
+
+    def cursor_atribuicao(d):
+        a = d.setdefault("attribution", {})
+        a["attributeCommitsToAgent"] = False
+        a["attributePRsToAgent"] = False
+
+    def copilot_atribuicao(d):
+        d["includeCoAuthoredBy"] = False
+
+    def vscode_atribuicao(d):
+        d["git.addAICoAuthor"] = "off"
+
+    itens = []
+    if tem(m, "cursor"):
+        itens += [(os.path.join(CURSOR, "mcp.json"), "cursor/mcp.json", mcp(False), True),
+                  (os.path.join(CURSOR, "cli-config.json"), "cursor/cli-config.json",
+                   cursor_atribuicao, False)]
+    if tem(m, "copilot"):
+        itens += [(os.path.join(COPILOT, "mcp-config.json"), "copilot/mcp-config.json",
+                   mcp(True), True),
+                  (os.path.join(COPILOT, "settings.json"), "copilot/settings.json",
+                   copilot_atribuicao, True),
+                  (VSCODE_SETTINGS, "vscode/settings.json", vscode_atribuicao, False)]
+    for destino, rotulo, alterar, criar in itens:
+        texto = mesclar_json(destino, alterar, criar)
+        if texto is not None:
+            saida.append((destino, rotulo, texto))
+    return saida
+
+
+def espelhos(m):
+    """Arquivos gerados na instalacao a partir de outro do repo: (origem, destino,
+    rotulo, texto). Tem protecao de edicao como os do mapa, mas nao entram no --coletar."""
+    saida = []
+    if tem(m, "copilot"):
+        origem = os.path.join(REPO, "cofre", "_SISTEMA", "AGENTS-CODEX.md")
+        texto = renderizar(ler(origem), m)
+        saida.append((origem, os.path.join(COPILOT, "copilot-instructions.md"),
+                      "copilot/copilot-instructions.md", texto))
+        saida.append((origem, os.path.join(COPILOT, "instructions", "dev-ai-setup.instructions.md"),
+                      "copilot/instructions/dev-ai-setup.instructions.md",
+                      '---\napplyTo: "**"\n---\n\n' + texto))
+    return saida
+
+
+def alvos(m):
+    for origem, destino, rotulo in mapa(m):
+        yield origem, destino, rotulo, (renderizar(ler(origem), m) if origem.endswith(".md")
+                                        else ler(origem))
+    for item in espelhos(m):
+        yield item
+
+
+def comparar(m, mostrar_diff):
+    """Devolve (mudancas, agents_novo, settings_novo, conflitos, em_dia).
+
+    conflito = o destino foi editado na maquina desde a ultima instalacao (a
+    assinatura gravada no estado nao bate). Ele nao e sobrescrito sem --forcar.
+    """
+    instalados = ler_estado().get("instalados", {})
+    mudancas, conflitos, em_dia = [], [], {}
+    for origem, destino, rotulo, novo in alvos(m):
+        atual = ler(destino) if os.path.isfile(destino) else None
+        if atual == novo:
+            em_dia[rotulo] = assinatura(novo)
+            continue
+        if (atual is not None and rotulo in instalados
+                and instalados[rotulo] != assinatura(atual) and not m.get("forcar")):
+            conflitos.append(rotulo)
+            print("  EDITADO NA MAQUINA  %s" % rotulo)
+            continue
+        mudancas.append((origem, destino, rotulo, novo))
+        print("  %-6s %s" % ("novo" if atual is None else "muda", rotulo))
+        if mostrar_diff and atual is not None:
+            for linha in difflib.unified_diff(atual.splitlines(), novo.splitlines(),
+                                              "instalado", "repositorio", lineterm="", n=1):
+                print("         " + linha)
+    # sem o cofre, o Codex recebe so as regras: o resto do arquivo e do segundo cerebro
+    agents_novo = None
+    texto = renderizar(ler(os.path.join(REPO, "cofre", "_SISTEMA", "AGENTS-CODEX.md")), m)
+    if tem(m, "codex") and (not os.path.isfile(AGENTSMD) or ler(AGENTSMD) != texto):
+        agents_novo = texto
+        print("  muda   ~/.codex/AGENTS.md")
+    if m["sc"] and usa_lancador(m):
+        lanc = lancador_texto()
+        if not os.path.isfile(LANCADOR) or ler(LANCADOR) != lanc.replace("\r\n", "\n"):
+            rotulo = "claude/hooks/segundo-cerebro/" + os.path.basename(LANCADOR)
+            mudancas.append((None, LANCADOR, rotulo, lanc))
+            print("  muda   ~/.%s" % rotulo)
+    hooks = codex_hooks_json(m)
+    if hooks is not None:
+        mudancas.append((None, CODEX_HOOKS, "codex/hooks.json", hooks))
+        print("  muda   ~/.codex/hooks.json (hooks do segundo cerebro)")
+    for destino, rotulo, texto in configs_json(m) + hooks_cursor_copilot(m):
+        mudancas.append((None, destino, rotulo, texto))
+        print("  muda   %s" % rotulo)
+    antes, depois = settings_mesclado(m) if tem(m, "claude") else ({}, {})
+    settings_novo = None
+    if antes != depois:
+        settings_novo = depois
+        chaves = sorted(k for k in set(antes) | set(depois) if antes.get(k) != depois.get(k))
+        print("  muda   ~/.claude/settings.json (%s)" % ", ".join(chaves))
+    if conflitos:
+        print("         -> o arquivo mudou na maquina desde a ultima instalacao e ficou como")
+        print("            esta. Traga para o repo com --coletar, ou descarte com --forcar.")
+    return mudancas, agents_novo, settings_novo, conflitos, em_dia
+
+
+def aplicar(m):
+    instalar_dependencias(m, True)
+    instalar_markitdown(m, True)
+    if tem(m, "claude"):
+        instalar_superpowers(True)
+    if tem(m, "codex"):
+        instalar_superpowers_codex(True)
+    if tem(m, "cursor"):
+        instalar_superpowers_cursor(True)
+    if tem(m, "copilot"):
+        instalar_superpowers_copilot(True)
+    # depois da instalacao, que pode religar o plugin
+    ajustar_superpowers(m, True)
+    if m["sc"]:
+        falta = esqueleto_cofre(m["cofre"], True)
+        if falta:
+            print("  ok     cofre: criado %s" % ", ".join(falta))
+        if m["cfg"] is None:
+            cfg = dict(CONFIG_PADRAO, vault=m["cofre"].replace("\\", "/"), clientes=m["clientes"])
+            if m.get("niveis"):
+                cfg["niveis"] = m["niveis"]
+            gravar(CONFIG, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+            print("  ok     config.json criado")
+        else:
+            faltando = [k for k in CONFIG_PADRAO if k not in m["cfg"]]
+            if faltando:
+                backup(CONFIG, "config.json")
+                for k in faltando:
+                    m["cfg"][k] = CONFIG_PADRAO[k]
+                gravar(CONFIG, json.dumps(m["cfg"], ensure_ascii=False, indent=2) + "\n")
+                print("  ok     config.json: chaves novas %s" % ", ".join(faltando))
+
+    mudancas, agents_novo, settings_novo, conflitos, em_dia = comparar(m, False)
+    # assinatura do que esta instalado: e ela que revela edicao feita na maquina depois
+    instalados = ler_estado().get("instalados", {})
+    instalados.update(em_dia)
+    for origem, destino, rotulo, novo in mudancas:
+        backup(destino, rotulo)
+        gravar(destino, novo)
+        if destino == LANCADOR and os.name != "nt":
+            os.chmod(destino, 0o755)
+        if origem is not None:
+            instalados[rotulo] = assinatura(novo)
+        if rotulo == "codex/hooks.json":
+            print("  aviso  o Codex so roda hook aprovado: abra o Codex e aprove os dois hooks")
+            print("         do segundo cerebro (tela de hooks, ou /hooks na CLI)")
+    if agents_novo is not None:
+        backup(AGENTSMD, "codex/AGENTS.md")
+        gravar(AGENTSMD, agents_novo)
+    if settings_novo is not None:
+        backup(SETTINGS, "settings.json")
+        gravar(SETTINGS, json.dumps(settings_novo, ensure_ascii=False, indent=2) + "\n")
+    gravar(ESTADO, json.dumps({"segundo_cerebro": m["sc"], "instalados": instalados,
+                               "commit": commit_repo(),
+                               "aplicado_em": time.strftime("%Y-%m-%d %H:%M")},
+                              indent=2, sort_keys=True) + "\n")
+    limpar_antigos()
+    if m["sc"]:
+        st = os.path.join(HOOKDIR, "state")
+        if not os.path.isdir(st):
+            os.makedirs(st)
+        obsidian(m, True)
+    codex = mcp_codex(m, True)
+    instalar_mcp_claude(m, True)
+    if os.path.isdir(BACKUP):
+        print("  backup %s" % BACKUP)
+    return len(mudancas) + (agents_novo is not None) + (settings_novo is not None) + codex
+
+
+def vazamentos(texto, m):
+    """Nomes e pastas de cliente no texto. O repo circula entre maquinas de clientes
+    diferentes, entao nada disso pode subir. "pessoal" e palavra comum e fica de fora."""
+    achados = []
+    t = texto.replace("\\", "/").lower()
+    for nome, pastas in m["clientes"].items():
+        if nome != "pessoal" and re.search(r"\b%s\b" % re.escape(nome), texto, re.I):
+            achados.append(nome)
+        for p in pastas:
+            p = p.replace("\\", "/").rstrip("/").lower()
+            if p and p in t and p not in achados:
+                achados.append(p)
+    return achados
+
+
+def coletar(m):
+    n, bloqueados = 0, []
+    for origem, destino, rotulo in mapa(m):
+        if not os.path.isfile(destino):
+            continue
+        if not m["sc"] and rotulo == "claude/CLAUDE.md":
+            print("  pulado %s (sem o segundo cerebro a secao do cofre nao esta instalada;"
+                  " edite no repositorio)" % rotulo)
+            continue
+        if desligada(m, "orquestrador") and rotulo == "claude/CLAUDE.md":
+            print("  pulado %s (com o orquestrador desligado a secao dele nao esta instalada;"
+                  " edite no repositorio)" % rotulo)
+            continue
+        atual = ler(destino)
+        texto = desrenderizar(atual, m, ler(origem)) if origem.endswith(".md") else atual
+        if texto == ler(origem):
+            continue
+        if rotulo in GERADOS:
+            fonte = [f for f, s in FONTES.items() if rotulo in s.values()][0]
+            print("  pulado %s: e gerado; leve a mudanca para %s e rode --gerar" % (rotulo, fonte))
+            continue
+        achados = vazamentos(texto, m)
+        if achados and not m.get("forcar"):
+            bloqueados.append(rotulo)
+            print("  BLOQUEADO %s: cita cliente (%s)" % (rotulo, ", ".join(achados)))
+            continue
+        gravar(origem, texto)
+        n += 1
+        print("  coletado %s" % rotulo)
+    if bloqueados:
+        print("Arquivos com cliente nao foram coletados. Tire a citacao na maquina e rode de")
+        print("novo, ou use --forcar se tiver certeza (o repo vai para maquinas de outros clientes).")
+    print("%d arquivo(s) coletado(s). Confira com git diff e commite." % n)
+
+
+def commit_repo():
+    try:
+        c = subprocess.check_output(["git", "-C", REPO, "rev-parse", "--short", "HEAD"],
+                                    stderr=subprocess.DEVNULL).decode().strip()
+        sujo = subprocess.check_output(["git", "-C", REPO, "status", "--porcelain"],
+                                       stderr=subprocess.DEVNULL).decode().strip()
+        return c + ("+alteracoes" if sujo else "")
+    except Exception:
+        return "?"
+
+
+def limpar_antigos():
+    """Mantem os 10 backups mais novos e apaga estado de sessao com mais de 30 dias."""
+    base = os.path.dirname(BACKUP)
+    if os.path.isdir(base):
+        pastas = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+        for d in pastas[:-10]:
+            shutil.rmtree(os.path.join(base, d), ignore_errors=True)
+    st = os.path.join(HOOKDIR, "state")
+    if os.path.isdir(st):
+        limite = time.time() - 30 * 86400
+        for a in os.listdir(st):
+            p = os.path.join(st, a)
+            velho = os.path.isfile(p) and os.path.getmtime(p) < limite
+            if velho and (a.endswith(".json") and not a.startswith("cache-")
+                          or a.startswith("resumo-") and a.endswith(".md")):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+
+def status(m):
+    est = ler_estado()
+    print("  kit instalado : %s em %s" % (est.get("commit", "?"), est.get("aplicado_em", "?")))
+    print("  kit no repo   : %s" % commit_repo())
+    print("  Superpowers   : Claude %s, Codex %s, Cursor %s, Copilot %s (fixado %s)" % (
+        superpowers_versao() or "-", superpowers_codex_estado()[0] or "-",
+        versao_plugin(superpowers_cursor_pasta()) or "-",
+        versao_plugin(superpowers_copilot_pasta()) or "-", SUPERPOWERS_REF))
+    print("  arquivos      : %d com assinatura" % len(est.get("instalados", {})))
+    print("  desligadas    : %s" % (", ".join(sorted(m.get("desligadas") or ())) or "nenhuma"))
+    try:
+        claude_mcp = sorted(json.loads(ler(CLAUDE_JSON)).get("mcpServers", {}))
+    except Exception:
+        claude_mcp = []
+    print("  MCP no Claude : %s; MarkItDown %s (fixado %s)" % (
+        ", ".join(claude_mcp) or "nenhum", markitdown_versao() or "-", MARKITDOWN_MCP_VERSAO))
+    log = os.path.join(HOOKDIR, "state", "erro.log")
+    if os.path.isfile(log):
+        linhas = [l for l in ler(log).splitlines() if l.startswith("=== ")]
+        print("  erros de hook : %d registrados, ultimo %s" % (
+            len(linhas), linhas[-1][4:] if linhas else "?"))
+        print("                  detalhe em %s" % log)
+    else:
+        print("  erros de hook : nenhum")
+    log = os.path.join(GUARDADIR, "state", "erro.log")
+    if os.path.isfile(log):
+        print("  erros guarda  : %d registrados, detalhe em %s" % (
+            len([l for l in ler(log).splitlines() if l.startswith("=== ")]), log))
+
+
+def identificadores_pessoais(m):
+    """Tudo que identifica quem montou o kit: nome, clientes e pastas deles, identidade
+    git e o dono do repositorio remoto. Nada disso pode ir no pacote."""
+    termos = set()
+    if m.get("nome"):
+        termos.add(m["nome"])
+    for nome, pastas in (m.get("clientes") or {}).items():
+        if nome != "pessoal":
+            termos.add(nome)
+        for p in pastas:
+            # a pasta inteira e o ultimo nome dela: os dois identificam
+            p = p.replace("\\", "/").rstrip("/")
+            termos.add(p)
+            ultimo = p.rsplit("/", 1)[-1]
+            if len(ultimo) >= 4:
+                termos.add(ultimo)
+    for chave in ("user.name", "user.email"):
+        for escopo in ("--global", "--local"):
+            try:
+                v = subprocess.check_output(["git", "-C", REPO, "config", escopo, chave],
+                                            stderr=subprocess.DEVNULL).decode("utf-8").strip()
+            except Exception:
+                v = ""
+            if v:
+                termos.add(v)
+                termos.update(x for x in re.split(r"[\s@.]+", v) if len(x) >= 4)
+    try:
+        url = subprocess.check_output(["git", "-C", REPO, "remote", "get-url", "origin"],
+                                      stderr=subprocess.DEVNULL).decode("utf-8").strip()
+        dono = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?$", url)
+        if dono:
+            termos.add(dono.group(1))
+    except Exception:
+        pass
+    # pedacos de e-mail que sao provedores, nao pessoas (inclusive o noreply do GitHub,
+    # <id>+<login>@users.noreply.github.com, cujo pedaco pessoal e o <id>+<login>); e os
+    # caminhos padrao que o proprio kit sugere (D:/Dev/AI/segundo-cerebro e acima)
+    comuns = {"gmail", "outlook", "hotmail", "yahoo", "users", "noreply", "github"}
+    caminho = COFRE_PADRAO.lower()
+    while "/" in caminho:
+        comuns.add(caminho)
+        caminho = caminho.rsplit("/", 1)[0]
+    return sorted(t for t in termos if t.lower() not in comuns)
+
+
+GIST_WEB = "ab109e9c9c6701d12ab4028f71cc34b5"
+BLOCO_WEB = re.compile(r"<!-- web:inicio -->.*?<!-- web:fim -->\n?", re.S)
+
+
+def publicar_web():
+    """Leva os scripts de web/ para o gist publico e confere que ele serve o mesmo texto."""
+    import urllib.request
+    gh = shutil.which("gh")
+    if not gh:
+        print("  !!     falta o GitHub CLI (gh)")
+        return 1
+    falhou = 0
+    for nome in sorted(os.listdir(os.path.join(REPO, "web"))):
+        local = os.path.join(REPO, "web", nome)
+        if not run([gh, "gist", "edit", GIST_WEB, "--filename", nome, local], "gh gist edit " + nome):
+            falhou = 1
+            continue
+        try:
+            dono = subprocess.check_output([gh, "api", "gists/" + GIST_WEB, "--jq", ".owner.login"],
+                                           stderr=subprocess.DEVNULL).decode().strip()
+            url = "https://gist.githubusercontent.com/%s/%s/raw/%s" % (dono, GIST_WEB, nome)
+            servido = urllib.request.urlopen(url, timeout=20).read().decode("utf-8")
+        except Exception as e:
+            print("  aviso  %s publicado, mas nao deu para conferir: %s" % (nome, e))
+            continue
+        if servido.replace("\r\n", "\n") == ler(local):
+            print("  ok     %s publicado e conferido" % nome)
+        else:
+            # a URL raw tem cache de alguns minutos: diferenca logo depois da edicao e normal
+            print("  aviso  %s publicado; a URL raw ainda serve a versao anterior (cache)" % nome)
+    return falhou
+
+
+def preparar_pacote(pasta):
+    """Ajusta a copia exportada: tira historico de decisoes pessoais, o clone do repo e a
+    instalacao pela web, que aponta para o repositorio privado de quem montou o kit."""
+    for p in glob.glob(os.path.join(pasta, "cofre", "_SISTEMA", "*.md")):
+        t = ler(p)
+        if "\n## Histórico" in t:
+            t = t[:t.index("\n## Histórico")].rstrip("\n").rstrip("-").rstrip("\n") + "\n"
+            gravar(p, t)
+    readme = os.path.join(pasta, "README.md")
+    if os.path.isfile(readme):
+        texto = BLOCO_WEB.sub("", ler(readme))
+        gravar(readme, re.sub(r"(?m)^git clone \S+ (\S+)$",
+                              r"# descompacte o pacote numa pasta, por exemplo \1, e entre nela",
+                              texto))
+    if os.path.isdir(os.path.join(pasta, "web")):
+        shutil.rmtree(os.path.join(pasta, "web"))
+
+
+def achar_pessoais(pasta, termos):
+    achados = []
+    for raiz, _, arquivos in os.walk(pasta):
+        for a in arquivos:
+            if a == "LICENSE":
+                continue  # o aviso de copyright leva o nome do autor por definicao
+            p = os.path.join(raiz, a)
+            try:
+                plano = ler(p).replace("\\", "/").lower()
+            except Exception:
+                continue
+            for t in termos:
+                if re.search(r"(?<!\w)%s(?!\w)" % re.escape(t.lower()), plano):
+                    achados.append("%s: %s" % (os.path.relpath(p, pasta), t))
+    return achados
+
+
+def empacotar(m, destino=None, testar=True):
+    """Gera um zip do kit, do ultimo commit, sem historico e sem nada que identifique
+    quem o montou. Recusa gerar se achar dado pessoal ou se os testes falharem."""
+    import tarfile
+    import tempfile
+    import zipfile
+    if not os.path.isdir(os.path.join(REPO, ".git")):
+        print("  !!     --empacotar precisa rodar no repositorio git do kit, nao num pacote")
+        return 1
+    sujo = subprocess.check_output(["git", "-C", REPO, "status", "--porcelain"]).decode().strip()
+    if sujo:
+        print("  aviso  ha alteracao nao commitada; o pacote sai do ultimo commit, sem ela")
+    commit = subprocess.check_output(["git", "-C", REPO, "rev-parse", "--short", "HEAD"]).decode().strip()
+    tmp = tempfile.mkdtemp(prefix="dev-ai-setup-")
+    pasta = os.path.join(tmp, "dev-ai-setup")
+    try:
+        os.makedirs(pasta)
+        arq = subprocess.run(["git", "-C", REPO, "archive", "--format=tar", "HEAD"],
+                             capture_output=True, check=True).stdout
+        with tarfile.open(fileobj=io.BytesIO(arq)) as tar:
+            try:
+                tar.extractall(pasta, filter="data")
+            except TypeError:
+                # Python sem o filtro, como o 3.9 das Command Line Tools do macOS
+                tar.extractall(pasta)
+        preparar_pacote(pasta)
+
+        termos = identificadores_pessoais(m)
+        achados = achar_pessoais(pasta, termos)
+        if achados:
+            print("  !!     o pacote citaria dados pessoais; nada foi gerado:")
+            for a in achados:
+                print("         " + a)
+            return 1
+
+        if testar:
+            r = subprocess.run([sys.executable, "-m", "unittest", "discover", "tests"],
+                               cwd=pasta, capture_output=True, text=True)
+            if r.returncode != 0:
+                print("  !!     os testes falharam dentro do pacote; nada foi gerado:")
+                print(r.stderr[-2000:])
+                return 1
+        for raiz, pastas, _ in os.walk(pasta):
+            for d in [d for d in pastas if d == "__pycache__"]:
+                shutil.rmtree(os.path.join(raiz, d), ignore_errors=True)
+
+        destino = destino or os.path.join(REPO, "dist", "dev-ai-setup-%s-%s.zip"
+                                          % (time.strftime("%Y%m%d"), commit))
+        if not os.path.isdir(os.path.dirname(destino)):
+            os.makedirs(os.path.dirname(destino))
+        n = 0
+        with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
+            for raiz, _, arquivos in os.walk(pasta):
+                for a in sorted(arquivos):
+                    p = os.path.join(raiz, a)
+                    z.write(p, os.path.relpath(p, tmp))
+                    n += 1
+        print("  ok     %s" % destino)
+        print("         %d arquivos, commit %s, %d termos pessoais verificados" % (n, commit, len(termos)))
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def remover(m):
+    """Desfaz o que o kit instalou. O cofre, o config.json e os plugins ficam."""
+    est = ler_estado()
+    instalados = est.get("instalados", {})
+    destinos = {rotulo: destino for _, destino, rotulo, _ in alvos(m)}
+    print("Remove: arquivos instalados pelo kit (os editados na maquina ficam), hooks do")
+    print("segundo cerebro (Claude, Codex, Cursor e Copilot), a guarda e o executar.cmd.")
+    print("Fica: o cofre e o _SISTEMA, o config.json do hook, os plugins e o Obsidian.")
+    if not sim("Remover?", False):
+        print("Nada foi removido.")
+        return 0
+    for rotulo, sha in sorted(instalados.items()):
+        destino = destinos.get(rotulo)
+        if rotulo.startswith("cofre/") or not destino or not os.path.isfile(destino):
+            continue
+        if assinatura(ler(destino)) != sha:
+            print("  ficou  %s (editado na maquina)" % rotulo)
+            continue
+        backup(destino, rotulo)
+        os.remove(destino)
+        print("  saiu   %s" % rotulo)
+        d = os.path.dirname(destino)
+        while d.startswith(CLAUDE) or d.startswith(AGENTS_SKILLS) or d.startswith(CODEX):
+            if os.path.isdir(d) and not os.listdir(d) and d not in (CLAUDE, CODEX, AGENTS_SKILLS):
+                os.rmdir(d)
+                d = os.path.dirname(d)
+            else:
+                break
+    for arq, rotulo in ((SETTINGS, "settings.json"), (CODEX_HOOKS, "codex/hooks.json")):
+        if not os.path.isfile(arq):
+            continue
+        dados = json.loads(ler(arq))
+        hooks = dados.get("hooks", {})
+        for evento in list(hooks):
+            grupos = []
+            for g in hooks[evento]:
+                resto = [h for h in g.get("hooks", []) if "segundo-cerebro" not in json.dumps(h)
+                         and GUARDA_MARCA not in json.dumps(h)]
+                if resto:
+                    grupos.append(dict(g, hooks=resto))
+            if grupos:
+                hooks[evento] = grupos
+            else:
+                del hooks[evento]
+        backup(arq, rotulo)
+        gravar(arq, json.dumps(dados, ensure_ascii=False, indent=2) + "\n")
+        print("  saiu   hooks do kit de %s" % rotulo)
+    cursor_hooks = os.path.join(CURSOR, "hooks.json")
+    if os.path.isfile(cursor_hooks):
+        try:
+            dados = json.loads(ler(cursor_hooks))
+        except Exception:
+            dados = None
+        if dados is not None:
+            hooks = dados.get("hooks", {})
+            for evento in list(hooks):
+                hooks[evento] = [h for h in hooks[evento] if "segundo-cerebro" not in json.dumps(h)]
+                if not hooks[evento]:
+                    del hooks[evento]
+            backup(cursor_hooks, "cursor/hooks.json")
+            gravar(cursor_hooks, json.dumps(dados, ensure_ascii=False, indent=2) + "\n")
+            print("  saiu   hooks do segundo cerebro de cursor/hooks.json")
+    for arq in (LANCADOR, ESTADO, os.path.join(COPILOT, "hooks", "segundo-cerebro.json")):
+        if os.path.isfile(arq):
+            backup(arq, os.path.basename(arq))
+            os.remove(arq)
+    if os.path.isdir(BACKUP):
+        print("  backup %s" % BACKUP)
+    print("Pronto. Reinicie as ferramentas.")
+    return 0
+
+
+def lancador_texto():
+    return plataforma.texto_lancador(python_exe())
+
+
+def codex_hooks_json(m):
+    """hooks.json do Codex com SessionStart e Stop do segundo cerebro, ou None se em dia.
+
+    Preserva hooks de terceiros; troca so os handlers que apontam para segundo-cerebro.
+    """
+    if not m["sc"] or not tem(m, "codex"):
+        return None
+    atual = ler(CODEX_HOOKS) if os.path.isfile(CODEX_HOOKS) else None
+    try:
+        dados = json.loads(atual) if atual else {}
+    except Exception:
+        print("  aviso  ~/.codex/hooks.json ilegivel; hooks do Codex nao instalados")
+        return None
+
+    def q(p):
+        return '"%s"' % p if " " in p else p
+
+    hooks = dados.setdefault("hooks", {})
+    for evento, script, extra in (
+            ("SessionStart", "codex_session_start.py",
+             {"timeout": 20, "statusMessage": "Lendo o segundo cerebro...",
+              "additionalContextLimit": 9000}),
+            ("Stop", "codex_stop.py",
+             {"timeout": 30, "statusMessage": "Verificando registro no segundo cerebro..."})):
+        grupos = [g for g in hooks.get(evento, [])
+                  if not any("segundo-cerebro" in json.dumps(h) for h in g.get("hooks", []))]
+        # no Windows o hook chama o executar.cmd, que guarda o caminho do Python. Assim a
+        # definicao do hook nao muda quando o Python muda, e o Codex nao pede nova aprovacao.
+        handler = {"type": "command",
+                   "command": comando_sh(script),
+                   "commandWindows": "cmd /d /c %s %s" % (q(LANCADOR), script)}
+        handler.update(extra)
+        grupos.append({"hooks": [handler]})
+        hooks[evento] = grupos
+    novo = json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
+    return None if novo == atual else novo
+
+
+def usa_lancador(m):
+    # no Windows o hook do Claude roda pelo Git Bash e dispensa o .cmd; fora dele, todos usam o .sh
+    if os.name != "nt":
+        return True
+    return any(tem(m, f) for f in ("codex", "cursor", "copilot"))
+
+
+def comando_ps(script):
+    """Cursor e Copilot rodam o hook pelo PowerShell no Windows."""
+    return "& '%s' %s" % (LANCADOR, script)
+
+
+def comando_sh(script):
+    if os.name != "nt":
+        return '"%s" %s' % (LANCADOR, script)
+    return 'python3 "%s"' % os.path.join(HOOKDIR, script).replace("\\", "/")
+
+
+def hooks_cursor_copilot(m):
+    """(destino, rotulo, texto) dos hooks do segundo cerebro no Cursor e no Copilot.
+
+    No Cursor, mescla em ~/.cursor/hooks.json e troca so as entradas do segundo cerebro.
+    No Copilot, o arquivo ~/.copilot/hooks/segundo-cerebro.json e todo do kit.
+    """
+    if not m["sc"]:
+        return []
+    cmd = comando_ps if os.name == "nt" else comando_sh
+    saida = []
+    if tem(m, "cursor"):
+        def alterar(d):
+            d["version"] = d.get("version") or 1
+            hooks = d.setdefault("hooks", {})
+            for evento, script, extra in (
+                    ("sessionStart", "cursor_session_start.py", {"timeout": 20}),
+                    # um followup so: o mesmo trabalho nao e cobrado duas vezes
+                    ("stop", "cursor_stop.py", {"timeout": 30, "loop_limit": 1})):
+                resto = [h for h in hooks.get(evento, []) if "segundo-cerebro" not in json.dumps(h)]
+                hooks[evento] = resto + [dict({"command": cmd(script)}, **extra)]
+        destino = os.path.join(CURSOR, "hooks.json")
+        texto = mesclar_json(destino, alterar)
+        if texto is not None:
+            saida.append((destino, "cursor/hooks.json", texto))
+    if tem(m, "copilot"):
+        def handler(script, tempo):
+            return {"type": "command", "bash": comando_sh(script),
+                    "powershell": comando_ps(script), "timeoutSec": tempo}
+        dados = {"version": 1, "hooks": {
+            "sessionStart": [handler("copilot_session_start.py", 20)],
+            "agentStop": [handler("copilot_stop.py", 30)]}}
+        destino = os.path.join(COPILOT, "hooks", "segundo-cerebro.json")
+        texto = json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
+        if not os.path.isfile(destino) or ler(destino) != texto:
+            saida.append((destino, "copilot/hooks/segundo-cerebro.json", texto))
+    return saida
+
+
+def codex_exe():
+    """O app desktop traz o codex.exe fora do PATH; o caminho fica no config.toml."""
+    achado = shutil.which("codex")
+    if achado:
+        return achado
+    cfg = os.path.join(CODEX, "config.toml")
+    if os.path.isfile(cfg):
+        m = re.search(r"CODEX_CLI_PATH\s*=\s*['\"]([^'\"]+)['\"]", ler(cfg))
+        if m and os.path.isfile(m.group(1)):
+            return m.group(1)
+    return None
+
+
+def superpowers_codex_estado():
+    """(ref do marketplace, plugin ligado?) no config.toml do Codex."""
+    cfg = os.path.join(CODEX, "config.toml")
+    texto = ler(cfg) if os.path.isfile(cfg) else ""
+    bloco = re.search(r"\[marketplaces\.superpowers-dev\]([^\[]*)", texto)
+    ref = None
+    if bloco:
+        achado = re.search(r'^ref\s*=\s*"([^"]+)"', bloco.group(1), re.M)
+        ref = achado.group(1) if achado else ""
+    return ref, 'plugins."superpowers@superpowers-dev"' in texto
+
+
+def instalar_superpowers_codex(aplicar):
+    """Leva o Superpowers do Codex para SUPERPOWERS_REF. True = algo pendente."""
+    if not os.path.isdir(CODEX):
+        return False
+    ref, ligado = superpowers_codex_estado()
+    if ref == SUPERPOWERS_REF and ligado:
+        return False
+    if not aplicar:
+        print("  %-6s plugin Superpowers no Codex (%s -> %s)"
+              % ("novo" if ref is None else "muda", ref or "sem versao fixa", SUPERPOWERS_REF))
+        return True
+    codex = codex_exe()
+    if not codex:
+        print("  aviso  codex.exe nao encontrado; instale o Superpowers pela tela Plugins do Codex")
+        return False
+    # o Codex recusa trocar a origem de um marketplace: remove e adiciona com o ref
+    if ref is not None and not run([codex, "plugin", "marketplace", "remove", "superpowers-dev"],
+                                   "codex plugin marketplace remove"):
+        return False
+    if not run([codex, "plugin", "marketplace", "add", "obra/superpowers", "--ref", SUPERPOWERS_REF],
+               "codex plugin marketplace add"):
+        return False
+    if not run([codex, "plugin", "add", "superpowers@superpowers-dev"], "codex plugin add"):
+        return False
+    ref, ligado = superpowers_codex_estado()
+    print("  ok     Superpowers no Codex: %s" % ref if ref == SUPERPOWERS_REF and ligado else
+          "  aviso  Superpowers no Codex: comandos rodaram, mas o config.toml nao confirma")
+    return False
+
+
+def versao_plugin(pasta):
+    """Versao do plugin pelo manifesto de qualquer ferramenta, ou None."""
+    for rel in ("plugin.json", os.path.join(".cursor-plugin", "plugin.json"),
+                os.path.join(".claude-plugin", "plugin.json")):
+        arq = os.path.join(pasta, rel)
+        if os.path.isfile(arq):
+            try:
+                return json.loads(ler(arq)).get("version")
+            except Exception:
+                return None
+    return None
+
+
+def superpowers_cursor_pasta():
+    return os.path.join(CURSOR, "plugins", "local", "superpowers")
+
+
+def instalar_superpowers_cursor(aplicar):
+    """Clone do Superpowers na tag fixa, como plugin local do Cursor. True = algo pendente.
+
+    O Cursor so instala plugin de marketplace pela tela; pasta em plugins/local com o
+    .cursor-plugin/plugin.json (que o repositorio do Superpowers ja traz) e o caminho
+    por arquivo.
+    """
+    pasta = superpowers_cursor_pasta()
+    if superpowers_versao() == SUPERPOWERS_REF.lstrip("v"):
+        return tirar_superpowers_cursor(pasta, aplicar)
+    atual = versao_plugin(pasta)
+    if atual == SUPERPOWERS_REF.lstrip("v"):
+        return False
+    if os.path.isdir(pasta) and not os.path.isdir(os.path.join(pasta, ".git")):
+        print("  aviso  %s existe e nao e um clone; Superpowers do Cursor nao mexido" % pasta)
+        return False
+    if not aplicar:
+        print("  %-6s plugin Superpowers no Cursor (%s -> %s)"
+              % ("novo" if atual is None else "muda", atual or "ausente", SUPERPOWERS_REF))
+        return True
+    if os.path.isdir(pasta):
+        ok = (run(["git", "-C", pasta, "fetch", "-q", "--depth", "1", "origin", "tag",
+                   SUPERPOWERS_REF], "git fetch do Superpowers")
+              and run(["git", "-C", pasta, "checkout", "-q", SUPERPOWERS_REF],
+                      "git checkout do Superpowers"))
+    else:
+        ok = run(["git", "clone", "-q", "--depth", "1", "--branch", SUPERPOWERS_REF,
+                  "https://github.com/obra/superpowers.git", pasta], "git clone do Superpowers")
+    if ok:
+        print("  ok     Superpowers no Cursor: %s (recarregue a janela do Cursor)"
+              % versao_plugin(pasta))
+    return False
+
+
+def tirar_superpowers_cursor(pasta, aplicar):
+    """O Cursor importa os plugins do Claude: com o Superpowers do Claude na versao fixa,
+    o clone proprio do kit duplicaria as skills. Vai para o backup. True = algo pendente."""
+    if not os.path.isdir(os.path.join(pasta, ".git")):
+        return False
+    if not aplicar:
+        print("  sai    plugin Superpowers local do Cursor (o Cursor importa o do Claude)")
+        return True
+    destino = os.path.join(BACKUP, "cursor-superpowers")
+    if not os.path.isdir(BACKUP):
+        os.makedirs(BACKUP)
+    shutil.move(pasta, destino)
+    print("  saiu   plugin Superpowers local do Cursor; o Cursor usa o importado do Claude")
+    return False
+
+
+def copilot_exe():
+    """A CLI do Copilot. O copilot do PATH pode ser o atalho do VS Code (copilot-shim),
+    que so manda instalar a CLI."""
+    # o atalho costuma vir antes no PATH, e o which sozinho so devolve o primeiro
+    for pasta in os.environ.get("PATH", "").split(os.pathsep):
+        if not pasta or "copilot-shim" in pasta.lower():
+            continue
+        achado = shutil.which("copilot", path=pasta)
+        if achado:
+            return achado
+    return None
+
+
+CODEX_SP = re.compile(r'(\[plugins\."superpowers@superpowers-dev"\][^\[]*?^enabled\s*=\s*)(true|false)',
+                      re.M | re.S)
+
+
+def codex_toml_superpowers(texto, ligado):
+    """config.toml com o Superpowers ligado ou desligado, ou None se nada muda. A CLI do
+    Codex nao tem plugin disable; o app grava o enabled nesta secao."""
+    valor = "true" if ligado else "false"
+    achado = CODEX_SP.search(texto)
+    if not achado or achado.group(2) == valor:
+        return None
+    return texto[:achado.start(2)] + valor + texto[achado.end(2):]
+
+
+def copilot_superpowers_ligado(exe):
+    """True/False pelo `copilot plugin list`, ou None se o plugin nao aparece."""
+    r = subprocess.run([exe, "plugin", "list"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    for linha in (r.stdout or "").splitlines():
+        if "superpowers@superpowers-dev" in linha:
+            return "[disabled]" not in linha
+    return None
+
+
+def ajustar_superpowers(m, aplicar, religar=False):
+    """Leva o Superpowers do Codex e do Copilot ao estado da peca. O do Claude vai pelo
+    settings_mesclado, e o Cursor segue o Claude, de onde importa. True = algo pendente.
+
+    Ligado, so mexe com religar (o --ligar): como o setdefault do Claude, o --aplicar nao
+    religa o plugin que alguem desligou na mao."""
+    ligado = not desligada(m, "superpowers")
+    if ligado and not religar:
+        return False
+    pendente = False
+    cfg = os.path.join(CODEX, "config.toml")
+    if tem(m, "codex") and os.path.isfile(cfg):
+        # newline="": o config.toml e do app do Codex, e o CRLF dele fica
+        with io.open(cfg, encoding="utf-8", newline="") as f:
+            novo = codex_toml_superpowers(f.read(), ligado)
+        if novo is not None:
+            pendente = True
+            print("  %-6s plugin Superpowers no Codex" % ("liga" if ligado else "deslig"))
+            if aplicar:
+                backup(cfg, "codex/config.toml")
+                with io.open(cfg, "w", encoding="utf-8", newline="") as f:
+                    f.write(novo)
+    exe = copilot_exe() if tem(m, "copilot") else None
+    if exe:
+        atual = copilot_superpowers_ligado(exe)
+        if atual is not None and atual != ligado:
+            pendente = True
+            print("  %-6s plugin Superpowers no Copilot" % ("liga" if ligado else "deslig"))
+            if aplicar:
+                run([exe, "plugin", "enable" if ligado else "disable",
+                     "superpowers@superpowers-dev"], "copilot plugin")
+    if (not ligado and tem(m, "cursor") and not tem(m, "claude")
+            and os.path.isdir(superpowers_cursor_pasta())):
+        print("  aviso  Superpowers do Cursor e um clone local: desligue pela tela de plugins")
+    return pendente
+
+
+def superpowers_copilot_pasta():
+    return os.path.join(COPILOT, "installed-plugins", "superpowers-dev", "superpowers")
+
+
+def instalar_superpowers_copilot(aplicar):
+    """Superpowers pela CLI do Copilot, no mesmo marketplace e tag do Claude e do Codex.
+    O VS Code usa os plugins que a CLI instala. True = algo pendente."""
+    atual = versao_plugin(superpowers_copilot_pasta())
+    if atual == SUPERPOWERS_REF.lstrip("v"):
+        return False
+    exe = copilot_exe()
+    if not exe:
+        print("  aviso  Superpowers no Copilot: falta a CLI do Copilot (%s); rode o "
+              "--aplicar depois de instalar" % plataforma.dica_copilot_cli())
+        return False
+    if not aplicar:
+        print("  %-6s plugin Superpowers no Copilot (%s -> %s)"
+              % ("novo" if atual is None else "muda", atual or "ausente", SUPERPOWERS_REF))
+        return True
+    # trocar a tag de um marketplace ja registrado: remove e adiciona, como no Codex
+    if atual is not None:
+        run([exe, "plugin", "marketplace", "remove", "superpowers-dev"],
+            "copilot plugin marketplace remove")
+    if (run([exe, "plugin", "marketplace", "add", "obra/superpowers#" + SUPERPOWERS_REF],
+            "copilot plugin marketplace add")
+            and run([exe, "plugin", "install", "superpowers@superpowers-dev"],
+                    "copilot plugin install")):
+        versao = versao_plugin(superpowers_copilot_pasta())
+        print("  ok     Superpowers no Copilot: %s" % versao if versao else
+              "  aviso  Superpowers no Copilot: comandos rodaram, mas a pasta do plugin nao confirma")
+    return False
+
+
+# ------------------------------------------------------------------ dependencias
+
+PLAYWRIGHT_ADD = ["mcp", "add", "--scope", "user", "playwright", "--", "npx",
+                  "@playwright/mcp@latest"]
+
+
+def confirmar(pergunta, m):
+    """Pergunta antes de instalar algo. --sim aceita tudo; sem terminal, a resposta e nao."""
+    if m.get("sim"):
+        return True
+    try:
+        r = input(pergunta + " [s/N] ").strip().lower()
+    except EOFError:
+        return False
+    return r in ("s", "sim", "y", "yes")
+
+
+def atualizar_path():
+    os.environ["PATH"] = plataforma.path_atualizado(os.environ.get("PATH", ""))
+
+
+def instalar_pacote(cmd):
+    # sem capturar a saida: o brew e o winget mostram o progresso do download
+    ok = subprocess.call(cmd) == 0
+    atualizar_path()
+    return ok
+
+
+def playwright_pendente(m):
+    if not tem(m, "claude") or not os.path.isfile(CLAUDE_JSON):
+        return False
+    try:
+        return "playwright" not in json.loads(ler(CLAUDE_JSON)).get("mcpServers", {})
+    except Exception:
+        return False
+
+
+def dependencia_presente(nome):
+    if nome == "copilot":
+        return copilot_exe() is not None
+    return shutil.which("npx" if nome == "node" else nome) is not None
+
+
+def dependencias(m):
+    """O que falta para o kit funcionar inteiro: (nome, comando para mostrar, argv)."""
+    faltam = []
+    if tem(m, "claude") and not dependencia_presente("claude"):
+        faltam.append("claude")
+    if tem(m, "copilot") and not dependencia_presente("copilot"):
+        faltam.append("copilot")
+    if playwright_pendente(m) and not dependencia_presente("node"):
+        faltam.append("node")
+    return [(n,) + plataforma.instalacao(n) for n in faltam]
+
+
+def instalar_dependencias(m, aplicar):
+    """Oferece instalar o que falta, uma pergunta por item. True = algo pendente."""
+    pendente = False
+    for nome, texto, cmd in dependencias(m):
+        rotulo = plataforma.NOMES[nome]
+        if texto is None:
+            print("  aviso  falta %s; instale pelo gerenciador de pacotes do sistema" % rotulo)
+            continue
+        if cmd is None:
+            gerenciador = texto.split()[0]
+            print("  aviso  falta %s (%s), mas falta o %s" % (rotulo, texto, gerenciador))
+            if gerenciador == "brew":
+                print("         Homebrew: %s" % plataforma.HOMEBREW)
+            continue
+        if not aplicar:
+            print("  novo   %s (%s)" % (rotulo, texto))
+            pendente = True
+            continue
+        if not confirmar("  Instalar %s com: %s?" % (rotulo, texto), m):
+            print("  pulado %s" % rotulo)
+            continue
+        if not instalar_pacote(cmd):
+            print("  !!     a instalacao de %s falhou" % rotulo)
+        elif dependencia_presente(nome):
+            print("  ok     %s instalado" % rotulo)
+        else:
+            # o winget poe no PATH do proximo terminal, nao no deste processo
+            print("  aviso  %s instalado; abra um terminal novo e rode --aplicar de novo" % rotulo)
+    return pendente
+
+
+def mcp_pendentes_claude(m):
+    """(nome, argv do claude) dos MCP do kit que faltam no Claude."""
+    if not tem(m, "claude") or not os.path.isfile(CLAUDE_JSON):
+        return []
+    try:
+        atuais = json.loads(ler(CLAUDE_JSON)).get("mcpServers", {})
+    except Exception:
+        return []
+    cmds = [("playwright", PLAYWRIGHT_ADD),
+            ("context7", ["mcp", "add", "--scope", "user", "--transport", "http", "context7",
+                          CONTEXT7_URL])]
+    if markitdown_versao():
+        cmds.append(("markitdown", ["mcp", "add", "--scope", "user", "markitdown", "--",
+                                    python_exe(), "-m", "markitdown_mcp"]))
+    return [(nome, cmd) for nome, cmd in cmds if nome not in atuais]
+
+
+MCP_MOTIVO = {"playwright": "o agente qa precisa",
+              "context7": "documentacao da biblioteca na versao do projeto",
+              "markitdown": "PDF, Word, Excel e PowerPoint viram Markdown na maquina"}
+
+
+def instalar_mcp_claude(m, aplicar):
+    """Playwright, Context7 e MarkItDown no Claude, um por pergunta. True = algo pendente."""
+    faltam = mcp_pendentes_claude(m)
+    if not faltam:
+        return False
+    if not aplicar:
+        for nome, cmd in faltam:
+            print("  novo   MCP %s no Claude, %s (claude %s)" % (nome, MCP_MOTIVO[nome], " ".join(cmd)))
+        return True
+    claude = shutil.which("claude")
+    for nome, cmd in faltam:
+        texto = "claude " + " ".join(cmd)
+        falta = "claude" if not claude else ("Node" if nome == "playwright" and
+                                             not shutil.which("npx") else None)
+        if falta:
+            print("  aviso  MCP %s ausente (%s); falta o %s. Depois rode:"
+                  % (nome, MCP_MOTIVO[nome], falta))
+            print("         " + texto)
+            continue
+        if not confirmar("  Adicionar o MCP %s ao Claude (%s)?" % (nome, MCP_MOTIVO[nome]), m):
+            print("  pulado MCP %s" % nome)
+            continue
+        if run([claude] + cmd, "claude mcp add " + nome):
+            print("  ok     MCP %s no Claude" % nome)
+    return False
+
+
+def instalar_markitdown(m, aplicar):
+    """Pacote do MarkItDown no Python dos hooks. True = algo pendente."""
+    atual = markitdown_versao()
+    if atual == MARKITDOWN_MCP_VERSAO:
+        return False
+    if sys.version_info < (3, 10):
+        print("  aviso  MarkItDown precisa de Python 3.10 ou mais novo; este e %d.%d"
+              % sys.version_info[:2])
+        return False
+    cmd = [python_exe(), "-m", "pip", "install", "--disable-pip-version-check"] + MARKITDOWN_PACOTES
+    texto = " ".join('"%s"' % c if " " in c or "[" in c else c for c in cmd)
+    if not aplicar:
+        print("  %-6s MarkItDown (%s -> %s): %s" % ("novo" if atual is None else "muda",
+                                                   atual or "-", MARKITDOWN_MCP_VERSAO, texto))
+        return True
+    if not confirmar("  Instalar o MarkItDown com: %s?" % texto, m):
+        print("  pulado MarkItDown")
+        return False
+    if instalar_pacote(cmd) and markitdown_versao() == MARKITDOWN_MCP_VERSAO:
+        print("  ok     MarkItDown %s" % MARKITDOWN_MCP_VERSAO)
+    else:
+        # Python do sistema no Linux e no macOS recusa pip fora de venv (PEP 668)
+        print("  !!     a instalacao do MarkItDown falhou; o MCP dele fica de fora. Rode a mao:")
+        print("         " + texto)
+        print("         Python gerenciado pelo sistema (PEP 668) recusa o pip: acrescente --user,")
+        print("         ou instale num venv e troque o comando do MCP markitdown pelo python dele")
+    return False
+
+
+CODEX_MCP = re.compile(r'^\s*\[?\s*mcp_servers\s*\.\s*(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_-]+))',
+                       re.M)
+CODEX_MCP_TABELA = re.compile(r'^\s*\[\s*mcp_servers\s*\]([^\[]*)', re.M)
+
+
+def codex_mcp_existentes(texto):
+    """Nomes dos servidores ja declarados, em qualquer forma que o TOML aceita. None se o
+    arquivo nao e TOML valido: ai o kit nao mexe."""
+    texto = texto.lstrip("\ufeff")
+    try:
+        import tomllib
+    except ImportError:
+        nomes = {a or b or c for a, b, c in CODEX_MCP.findall(texto)}
+        for bloco in CODEX_MCP_TABELA.findall(texto):
+            nomes |= set(re.findall(r'^\s*["\']?([A-Za-z0-9_-]+)["\']?\s*[=.]', bloco, re.M))
+        return nomes
+    try:
+        return set(tomllib.loads(texto).get("mcp_servers", {}))
+    except tomllib.TOMLDecodeError:
+        return None
+
+
+def codex_toml_mcp(texto, servidores):
+    """config.toml com os MCP que faltam acrescentados no fim, ou None se nada muda. Secao
+    que ja existe fica como esta, mesmo diferente da do kit."""
+    existentes = codex_mcp_existentes(texto)
+    if existentes is None:
+        return None
+    nl = "\r\n" if "\r\n" in texto else "\n"
+    blocos = []
+    for nome, spec in servidores.items():
+        if nome in existentes:
+            continue
+        linhas = ["[mcp_servers.%s]" % nome]
+        if "url" in spec:
+            linhas.append("url = %s" % json.dumps(spec["url"]))
+        else:
+            linhas.append("command = %s" % json.dumps(spec["command"]))
+            linhas.append("args = [%s]" % ", ".join(json.dumps(a) for a in spec["args"]))
+        blocos.append(nl.join(linhas) + nl)
+    if not blocos:
+        return None
+    if texto and not texto.endswith(nl):
+        texto += nl
+    return texto + nl.join(blocos) if not texto else texto + nl + nl.join(blocos)
+
+
+def mcp_codex(m, aplicar):
+    """Context7 e MarkItDown no config.toml do Codex. True = algo pendente."""
+    if not tem(m, "codex") or not os.path.isdir(CODEX):
+        return False
+    cfg = os.path.join(CODEX, "config.toml")
+    texto = ""
+    if os.path.isfile(cfg):
+        # newline="": o config.toml e do app do Codex, e o CRLF dele fica
+        with io.open(cfg, encoding="utf-8", newline="") as f:
+            texto = f.read()
+    servidores = mcp_servidores(playwright=False)
+    if codex_mcp_existentes(texto) is None:
+        print("  aviso  ~/.codex/config.toml nao e TOML valido; os MCP do Codex ficam de fora")
+        return False
+    novo = codex_toml_mcp(texto, servidores)
+    if novo is None:
+        return False
+    faltam = [n for n in servidores if n not in codex_mcp_existentes(texto)]
+    print("  novo   MCP %s no Codex (~/.codex/config.toml)" % ", ".join(faltam))
+    if aplicar:
+        if os.path.isfile(cfg):
+            backup(cfg, "codex/config.toml")
+        with io.open(cfg, "w", encoding="utf-8", newline="") as f:
+            f.write(novo)
+    return True
+
+
+# ------------------------------------------------------------------ teste dos MCP
+
+MCP_PROTOCOLO = "2025-06-18"
+
+
+def mcp_inicio():
+    return [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": MCP_PROTOCOLO, "capabilities": {},
+                "clientInfo": {"name": "dev-ai-setup", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"}]
+
+
+def mcp_chamada(id_, ferramenta, argumentos):
+    return {"jsonrpc": "2.0", "id": id_, "method": "tools/call",
+            "params": {"name": ferramenta, "arguments": argumentos}}
+
+
+def mcp_texto(resposta):
+    """Texto do resultado de um tools/call; erro do protocolo ou da ferramenta vira excecao."""
+    if resposta is None:
+        raise RuntimeError("sem resposta ao tools/call")
+    if "error" in resposta:
+        raise RuntimeError(resposta["error"].get("message", resposta["error"]))
+    resultado = resposta.get("result", {})
+    texto = "\n".join(c.get("text", "") for c in resultado.get("content", [])
+                      if c.get("type") == "text")
+    if resultado.get("isError"):
+        raise RuntimeError(texto[:300])
+    return texto
+
+
+def resposta_http(corpo, tipo):
+    """Mensagens JSON-RPC de uma resposta do HTTP do MCP, em JSON puro ou em SSE."""
+    if "text/event-stream" in (tipo or ""):
+        return [json.loads(l[5:].strip()) for l in corpo.splitlines()
+                if l.startswith("data:") and l[5:].strip()]
+    return [json.loads(corpo)] if corpo.strip() else []
+
+
+def mcp_http(url, mensagens, timeout=30):
+    """Manda as mensagens em sequencia pelo HTTP do MCP e devolve as respostas por id."""
+    import urllib.request
+    sessao, respostas = None, {}
+    for msg in mensagens:
+        cab = {"Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream",
+               "MCP-Protocol-Version": MCP_PROTOCOLO}
+        if sessao:
+            cab["Mcp-Session-Id"] = sessao
+        req = urllib.request.Request(url, json.dumps(msg).encode("utf-8"), cab)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            sessao = r.headers.get("Mcp-Session-Id") or sessao
+            for resp in resposta_http(r.read().decode("utf-8"), r.headers.get("Content-Type")):
+                if "id" in resp and "method" not in resp:
+                    respostas[resp["id"]] = resp
+    return respostas
+
+
+def mcp_stdio(cmd, mensagens, timeout=120):
+    """Roda o servidor MCP, manda as mensagens uma a uma e devolve as respostas por id."""
+    import queue
+    import threading
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    linhas = queue.Queue()
+
+    def ler_saida():
+        for linha in iter(proc.stdout.readline, b""):
+            linhas.put(linha)
+        linhas.put(None)
+    threading.Thread(target=ler_saida, daemon=True).start()
+    respostas, limite = {}, time.time() + timeout
+    try:
+        for msg in mensagens:
+            proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
+            proc.stdin.flush()
+            while "id" in msg and msg["id"] not in respostas:
+                linha = linhas.get(timeout=max(0.1, limite - time.time()))
+                if linha is None:
+                    raise RuntimeError("o servidor saiu sem responder")
+                try:
+                    resp = json.loads(linha.decode("utf-8"))
+                except ValueError:
+                    continue
+                if "id" in resp and "method" not in resp:
+                    respostas[resp["id"]] = resp
+        return respostas
+    except queue.Empty:
+        raise RuntimeError("sem resposta em %ds" % timeout)
+    except OSError as e:
+        raise RuntimeError("o servidor fechou a entrada: %s" % e)
+    finally:
+        proc.kill()
+        proc.wait()
+        for f in (proc.stdin, proc.stdout):
+            try:
+                f.close()
+            except OSError:
+                pass
+
+
+def testar_context7():
+    respostas = mcp_http(CONTEXT7_URL, mcp_inicio() + [
+        mcp_chamada(2, "resolve-library-id", {"libraryName": "react", "query": "useState"})])
+    texto = mcp_texto(respostas.get(2))
+    if "/facebook/react" not in texto and "/reactjs/" not in texto:
+        raise RuntimeError("resposta sem a biblioteca: %s" % texto[:200])
+    return "resolve-library-id achou o React"
+
+
+def testar_markitdown():
+    import tempfile
+    pasta = tempfile.mkdtemp()
+    try:
+        arq = os.path.join(pasta, "prova.html")
+        gravar(arq, "<html><body><h1>Prova do kit</h1><p>ok</p></body></html>\n")
+        r = subprocess.run([python_exe(), "-m", "markitdown", arq], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=120)
+        if "# Prova do kit" not in r.stdout:
+            raise RuntimeError("CLI: %s" % (r.stderr or r.stdout).strip()[-300:])
+        import pathlib
+        uri = pathlib.Path(arq).as_uri()
+        respostas = mcp_stdio([python_exe(), "-m", "markitdown_mcp"], mcp_inicio() + [
+            mcp_chamada(2, "convert_to_markdown", {"uri": uri})])
+        if "# Prova do kit" not in mcp_texto(respostas.get(2)):
+            raise RuntimeError("MCP: resposta sem o titulo")
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+    return "HTML virou Markdown pela CLI e pelo MCP"
+
+
+def testar_mcp():
+    """Prova que os MCP do kit funcionam de ponta a ponta. True = tudo ok."""
+    ok = True
+    testes = [("Context7", testar_context7)]
+    if markitdown_versao():
+        testes.append(("MarkItDown", testar_markitdown))
+    else:
+        print("  !!     MarkItDown nao instalado: %s" % (
+            "precisa de Python 3.10 ou mais novo" if sys.version_info < (3, 10) else
+            "rode %s instalar.py --aplicar e aceite o pip" % PYTHON_CMD))
+        ok = False
+    for nome, teste in testes:
+        try:
+            print("  ok     %s: %s" % (nome, teste()))
+        except Exception as e:
+            print("  !!     %s falhou: %s" % (nome, e))
+            ok = False
+    return ok
+
+
+def verificar(cofre):
+    try:
+        p = subprocess.Popen([sys.executable, os.path.join(HOOKDIR, "session_start.py")],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        out, _ = p.communicate(json.dumps({"session_id": "instalacao", "cwd": cofre}).encode())
+        ctx = json.loads(out.decode("utf-8"))["hookSpecificOutput"]["additionalContext"]
+        print("  ok     hook SessionStart responde (%d chars)" % len(ctx))
+        return True
+    except Exception as e:
+        print("  !!     hook SessionStart nao respondeu: %r" % e)
+        return False
+
+
+def mapear_cliente(valor, niveis=None):
+    """--cliente=nome=pasta[;pasta]: liga pastas a um cliente no config.json instalado.
+    Com nome "nenhum", marca as pastas como sem cliente."""
+    sys.path.insert(0, os.path.join(REPO, "claude", "hooks", "segundo-cerebro"))
+    import mapear
+    nome, _, pastas = valor.partition("=")
+    pastas = [caminho_digitado(p) for p in pastas.split(";") if p.strip()]
+    if not nome.strip() or not pastas:
+        print("Uso: %s instalar.py --cliente=nome=pasta[;pasta]" % PYTHON_CMD)
+        return 2
+    if not os.path.isfile(CONFIG):
+        print("  !!     segundo cerebro nao instalado nesta maquina (falta %s)" % CONFIG)
+        return 1
+    cliente = None if nome.strip().lower() == "nenhum" else nome
+    for pasta in pastas:
+        try:
+            print("  ok     " + mapear.mapear(pasta, cliente, CONFIG,
+                                              niveis if cliente else None))
+        except ValueError as e:
+            print("  !!     %s" % e)
+            return 1
+    print("Vale a partir da proxima sessao.")
+    return 0
+
+
+def gravar_desligadas(desligadas):
+    gravar(PECAS_ARQ, json.dumps({"desligadas": sorted(desligadas)}, indent=2) + "\n")
+
+
+def reescrever(m, rotulo):
+    """Renderiza de novo um arquivo instalado pelo kit, com a protecao de edicao do
+    --aplicar: arquivo que o kit nao instalou, ou editado na maquina, fica."""
+    est = ler_estado()
+    instalados = est.get("instalados", {})
+    for _, destino, r, novo in alvos(m):
+        if r != rotulo:
+            continue
+        atual = ler(destino) if os.path.isfile(destino) else None
+        if atual == novo:
+            return
+        if rotulo not in instalados:
+            print("  aviso  %s nao foi instalado pelo kit; rode --aplicar" % rotulo)
+            return
+        if (atual is not None and instalados[rotulo] != assinatura(atual)
+                and not m.get("forcar")):
+            print("  EDITADO NA MAQUINA  %s: ficou como esta (use --forcar ou --coletar)" % rotulo)
+            return
+        backup(destino, rotulo)
+        gravar(destino, novo)
+        instalados[rotulo] = assinatura(novo)
+        est["instalados"] = instalados
+        gravar(ESTADO, json.dumps(est, indent=2, sort_keys=True) + "\n")
+        print("  muda   %s" % rotulo)
+
+
+def alternar_pecas(m, ligar, valor):
+    nomes = {x.strip() for x in valor.split(",") if x.strip()}
+    invalidas = nomes - set(PECAS)
+    if invalidas or not nomes:
+        print("!! peca desconhecida: %s (use %s)" % (", ".join(sorted(invalidas)) or "nenhuma",
+                                                      ", ".join(PECAS)))
+        return 1
+    antes = set(m.get("desligadas") or ())
+    depois = antes - nomes if ligar else antes | nomes
+    mudou = antes ^ depois
+    if not mudou:
+        print("Nada muda, ja %s: %s." % ("ligada(s)" if ligar else "desligada(s)",
+                                          ", ".join(sorted(nomes))))
+        return 0
+    gravar_desligadas(depois)
+    m["desligadas"] = depois
+    for p in sorted(mudou):
+        print("  %-6s %s" % ("liga" if ligar else "deslig", p))
+    if "superpowers" in mudou:
+        if tem(m, "claude") and os.path.isfile(SETTINGS):
+            def alterar(d):
+                d.setdefault("enabledPlugins", {})["superpowers@superpowers-dev"] = ligar
+            texto = mesclar_json(SETTINGS, alterar, False)
+            if texto is not None:
+                backup(SETTINGS, "settings.json")
+                gravar(SETTINGS, texto)
+                print("  muda   ~/.claude/settings.json (enabledPlugins)")
+        ajustar_superpowers(m, True, religar=ligar)
+    if "orquestrador" in mudou and tem(m, "claude"):
+        reescrever(m, "claude/CLAUDE.md")
+    if mudou & {"segundo-cerebro", "compactacao"}:
+        instalado = os.path.join(HOOKDIR, "sc_common.py")
+        if not m["sc"]:
+            print("  aviso  os hooks nao estao instalados (sem o segundo cerebro); a escolha fica")
+            print("         gravada e vale quando forem")
+        elif not os.path.isfile(instalado) or "def desligada(" not in ler(instalado):
+            print("  !!     os hooks instalados sao de antes do --desligar e nao leem a escolha:")
+            print("         rode %s instalar.py --aplicar para valer" % PYTHON_CMD)
+    if "guarda" in mudou and not os.path.isfile(os.path.join(GUARDADIR, "guarda.py")):
+        print("  aviso  a guarda nao esta instalada; a escolha fica gravada e vale depois do")
+        print("         %s instalar.py --aplicar" % PYTHON_CMD)
+    if os.path.isdir(BACKUP):
+        print("  backup %s" % BACKUP)
+    print("Desligadas: %s. Vale a partir da proxima sessao." % (", ".join(sorted(depois)) or "nenhuma"))
+    return 0
+
+
+def main():
+    args = set(sys.argv[1:])
+    niveis = [a.split("=", 1)[1] for a in args if a.startswith("--niveis=")]
+    for a in args:
+        if a.startswith("--cliente="):
+            return mapear_cliente(a.split("=", 1)[1], niveis[0] if niveis else None)
+    if "--gerar" in args:
+        feitos = gerar(True)
+        print("gerados a partir de fontes/: %s" % (", ".join(feitos) or "nada mudou"))
+        return 0
+    if gerar(False):
+        print("!! arquivos gerados fora de sincronia com fontes/: rode %s instalar.py --gerar" % PYTHON_CMD)
+        return 1
+    # terminal aberto antes de uma instalacao nao enxerga o PATH novo dela
+    atualizar_path()
+    m = maquina(args)
+    m["forcar"] = "--forcar" in args
+    m["sim"] = "--sim" in args
+    print("ferramentas: %s" % ", ".join(
+        "%s %s" % (f, "sim" if f in m["ferramentas"] else "nao") for f in FERRAMENTAS))
+    if m["sc"]:
+        print("dev-ai-setup  cofre=%s  clientes=%s" % (m["cofre"], ", ".join(m["clientes"])))
+    else:
+        print("dev-ai-setup  sem segundo cerebro  regras=%s" % REGRAS_LOCAL.replace("\\", "/"))
+    print("-" * 70)
+    if "--coletar" in args:
+        coletar(m)
+        return 0
+    if "--status" in args:
+        status(m)
+        return 0
+    if "--remover" in args:
+        return remover(m)
+    for a in args:
+        if a.startswith("--ligar=") or a.startswith("--desligar="):
+            return alternar_pecas(m, a.startswith("--ligar="), a.split("=", 1)[1])
+    if "--empacotar" in args:
+        return empacotar(m)
+    if "--publicar-web" in args:
+        return publicar_web()
+    if "--testar-mcp" in args:
+        return 0 if testar_mcp() else 1
+    if "--aplicar" in args:
+        n = aplicar(m)
+        print("-" * 70)
+        ok = verificar(m["cofre"]) if m["sc"] else True
+        # rede fora do ar nao desfaz a instalacao: o resultado so informa
+        testar_mcp()
+        print("%d destino(s) atualizado(s). Reinicie as ferramentas para valer." % n)
+        return 0 if ok else 1
+    falta = esqueleto_cofre(m["cofre"], False) if m["sc"] else []
+    if falta:
+        print("  novo   cofre: %s" % ", ".join(falta))
+    mudancas, a, s, conflitos, _ = comparar(m, "--diff" in args)
+    extras = obsidian(m, False) if m["sc"] else False
+    extras = instalar_dependencias(m, False) or extras
+    extras = instalar_markitdown(m, False) or extras
+    extras = instalar_mcp_claude(m, False) or extras
+    extras = mcp_codex(m, False) or extras
+    if tem(m, "claude"):
+        extras = instalar_superpowers(False) or extras
+    if tem(m, "codex"):
+        extras = instalar_superpowers_codex(False) or extras
+    if tem(m, "cursor"):
+        extras = instalar_superpowers_cursor(False) or extras
+    if tem(m, "copilot"):
+        extras = instalar_superpowers_copilot(False) or extras
+    extras = ajustar_superpowers(m, False) or extras
+    print("-" * 70)
+    if not (mudancas or a or s or falta or extras or conflitos):
+        print("Tudo em dia.")
+    else:
+        print("Nada foi gravado. Para aplicar: %s instalar.py --aplicar" % PYTHON_CMD)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

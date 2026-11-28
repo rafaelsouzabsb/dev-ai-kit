@@ -1,0 +1,177 @@
+# -*- coding: utf-8 -*-
+"""Testes do hook de guarda pelo caminho real: JSON no stdin do script, como o Claude Code faz."""
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GUARDA = os.path.join(REPO, "claude", "hooks", "guarda")
+SCRIPT = os.path.join(GUARDA, "guarda.py")
+sys.path.insert(0, GUARDA)
+
+import guarda  # noqa: E402
+
+PERGUNTA = [
+    ("Bash", "dotnet ef database update"),
+    ("Bash", "cd src/Api && dotnet ef database update --connection x"),
+    ("PowerShell", "Update-Database -Verbose"),
+    ("Bash", "dotnet ef database drop -f"),
+    ("Bash", "npx prisma migrate deploy"),
+    ("Bash", "python manage.py migrate"),
+    ("Bash", "php artisan migrate --force"),
+    ("Bash", "alembic upgrade head"),
+    ("PowerShell", "SqlPackage /Action:Publish /SourceFile:db.dacpac /TargetServerName:."),
+    ("Bash", "sqlpackage -a:Publish -sf:db.dacpac"),
+    ("PowerShell", "msbuild Banco.sqlproj /t:Build;Publish /p:SqlPublishProfilePath=x.xml"),
+    ("Bash", "dotnet build Banco.sqlproj -t:Publish"),
+    ("Bash", "git push --force"),
+    ("Bash", "git push -f origin main"),
+    ("Bash", "git push origin main --force-with-lease"),
+    ("Bash", "git push -uf origin feat"),
+    ("Bash", "git push origin +main"),
+    ("Bash", "git -C D:/repo push --force"),
+    ("PowerShell", "git fetch; git push --force"),
+    ("Bash", "git reset --hard"),
+    ("Bash", "git reset --hard origin/main"),
+    ("Bash", "git stash && git reset HEAD~1 --hard"),
+    ("Bash", "cat .env"),
+    ("PowerShell", "Get-Content .\\src\\.env.local"),
+    ("Bash", "grep SENHA config/.env"),
+    ("Bash", "python -c \"print(open('.env').read())\""),
+    ("Bash", 'git -C "D:/Area de Trabalho/x" reset --hard'),
+    ("Bash", "git -C 'D:/x y' push --force"),
+    ("PowerShell", "git.exe push -f"),
+    ("PowerShell", "./efbundle.exe --connection x"),
+    ("Bash", "cd Db && dotnet build -t:Publish"),
+    ("PowerShell", "msbuild /t:Publish"),
+    ("Bash", "dotnet publish Banco.sqlproj"),
+    ("Bash", "rake db:migrate"),
+]
+
+PASSA = [
+    ("Bash", "dotnet ef migrations add Inicial"),
+    ("Bash", "dotnet ef migrations list"),
+    ("Bash", "dotnet ef migrations script -o x.sql"),
+    ("Bash", "dotnet build"),
+    ("PowerShell", "SqlPackage /Action:Script /SourceFile:db.dacpac"),
+    ("Bash", "dotnet build Banco.sqlproj"),
+    ("Bash", "git push"),
+    ("Bash", "git push -u origin feat --follow-tags"),
+    ("Bash", "git reset --soft HEAD~1"),
+    ("Bash", "git reset HEAD arquivo.txt"),
+    ("Bash", "cat .env.example"),
+    ("Bash", "cp .env.example .env.sample"),
+    ("Bash", "cat .environment"),
+    ("Bash", "cat docker.env"),
+    ("Bash", "node -e \"console.log(process.env.PATH)\""),
+    ("PowerShell", "$env:PATH"),
+    ("Bash", "cat .envrc"),
+    ("Bash", ""),
+    ("Bash", "rake db:migrate:status"),
+    ("Bash", "pip install alembic --upgrade"),
+    ("Bash", "liquibase update-sql"),
+    ("Bash", "dotnet publish Api.csproj -c Release"),
+    ("Bash", 'git -C "D:/x y" status'),
+]
+
+
+def pipe(entrada):
+    """Roda o script de verdade, com o JSON no stdin, e devolve (codigo, stdout)."""
+    bruto = entrada if isinstance(entrada, bytes) else json.dumps(entrada).encode("utf-8")
+    p = subprocess.run([sys.executable, SCRIPT], input=bruto,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return p.returncode, p.stdout.decode("utf-8")
+
+
+def chamada(ferramenta, **tool_input):
+    return {"session_id": "t", "hook_event_name": "PreToolUse", "tool_name": ferramenta,
+            "tool_input": tool_input, "cwd": REPO}
+
+
+class Pipe(unittest.TestCase):
+    def test_pergunta_nos_casos_de_risco(self):
+        for ferramenta, cmd in PERGUNTA:
+            with self.subTest(cmd=cmd):
+                codigo, saida = pipe(chamada(ferramenta, command=cmd))
+                self.assertEqual(codigo, 0)
+                dados = json.loads(saida)["hookSpecificOutput"]
+                self.assertEqual(dados["hookEventName"], "PreToolUse")
+                self.assertEqual(dados["permissionDecision"], "ask")
+                self.assertIn("Guarda do dev-ai-setup", dados["permissionDecisionReason"])
+
+    def test_passa_calado_no_resto(self):
+        for ferramenta, cmd in PASSA:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(pipe(chamada(ferramenta, command=cmd)), (0, ""))
+
+    def test_read_e_grep_de_env(self):
+        self.assertIn('"ask"', pipe(chamada("Read", file_path="D:\\app\\.env"))[1])
+        self.assertIn('"ask"', pipe(chamada("Read", file_path="/app/.env.production"))[1])
+        self.assertIn('"ask"', pipe(chamada("Grep", pattern="SENHA", path="/app/.env"))[1])
+        self.assertIn('"ask"', pipe(chamada("Grep", pattern="SENHA", glob=".env*"))[1])
+        self.assertEqual(pipe(chamada("Read", file_path="/app/.env.example")), (0, ""))
+        self.assertEqual(pipe(chamada("Read", file_path="/app/settings.json")), (0, ""))
+        self.assertEqual(pipe(chamada("Grep", pattern="env", path="/app/src")), (0, ""))
+
+    def test_outra_ferramenta_e_entrada_estranha_passam(self):
+        self.assertEqual(pipe(chamada("Write", file_path="/app/.env", content="x")), (0, ""))
+        self.assertEqual(pipe({}), (0, ""))
+        self.assertEqual(pipe({"tool_name": "Bash", "tool_input": None}), (0, ""))
+
+    def test_saida_em_ascii(self):
+        _, saida = pipe(chamada("Bash", command="git reset --hard"))
+        saida.encode("ascii")
+
+
+class Desligada(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.orig = (guarda.PECAS_PATH, sys.stdin, sys.stdout)
+        guarda.PECAS_PATH = os.path.join(self.tmp, "pecas.json")
+
+    def tearDown(self):
+        guarda.PECAS_PATH, sys.stdin, sys.stdout = self.orig
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def rodar_main(self):
+        bruto = json.dumps(chamada("Bash", command="git reset --hard")).encode("utf-8")
+        sys.stdin = io.TextIOWrapper(io.BytesIO(bruto))
+        sys.stdout = io.StringIO()
+        guarda.main()
+        return sys.stdout.getvalue()
+
+    def test_peca_desligada_cala_a_guarda(self):
+        self.assertIn('"ask"', self.rodar_main(), "ligada, pergunta")
+        with open(guarda.PECAS_PATH, "w") as f:
+            json.dump({"desligadas": ["guarda"]}, f)
+        self.assertEqual(self.rodar_main(), "")
+
+
+class EntradaQuebrada(unittest.TestCase):
+    def test_bom_do_powershell_ainda_pergunta(self):
+        bruto = "﻿".encode("utf-8") + json.dumps(chamada("Bash", command="git push -f")).encode("utf-8")
+        self.assertIn('"ask"', pipe(bruto)[1])
+
+    def test_stdin_quebrado_sai_com_zero_e_vai_para_o_log(self):
+        # o subprocesso grava no state/ ao lado do script, ignorado pelo git e pelo instalador
+        log = os.path.join(GUARDA, "state", "erro.log")
+        antes = open(log).read() if os.path.isfile(log) else None
+        try:
+            self.assertEqual(pipe(b"{quebrado"), (0, ""))
+            with open(log) as f:
+                self.assertIn("JSONDecodeError", f.read())
+        finally:
+            if antes is None:
+                shutil.rmtree(os.path.dirname(log), ignore_errors=True)
+            else:
+                with open(log, "w") as f:
+                    f.write(antes)
+
+
+if __name__ == "__main__":
+    unittest.main()

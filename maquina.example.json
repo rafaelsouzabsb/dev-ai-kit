@@ -1,0 +1,7 @@
+{
+  "cofre": "D:/Dev/AI/segundo-cerebro",
+  "clientes": {
+    "cliente-a": ["D:/Dev/ClienteA"],
+    "pessoal": ["D:/Dev/AI"]
+  }
+}

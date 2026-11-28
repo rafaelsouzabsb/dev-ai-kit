@@ -1,0 +1,36 @@
+name: testes
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  testes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        # 3.9 e o python3 das Command Line Tools do macOS
+        python: ["3.9", "3.12"]
+        # o ubuntu-latest virou 26.04, e o setup-python nao tem 3.9 para ele
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # o Stop commita no cofre de teste e precisa de uma identidade no git. Ela entra na
+      # checagem de dado pessoal do --empacotar, entao nao pode aparecer em nenhum arquivo do
+      # kit, nem neste: o numero da execucao so existe em tempo de execucao.
+      - shell: bash
+        run: |
+          git config --global user.name "ci$GITHUB_RUN_ID"
+          git config --global user.email "$GITHUB_RUN_ID@$GITHUB_RUN_ID.run"
+      - run: python -m unittest discover tests -v
