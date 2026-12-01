@@ -328,7 +328,7 @@ O comando:
 2. ajusta o README para quem chega pelo repositório público: o título vira `dev-ai-kit` e o passo 1 manda cloná-lo, no lugar de descompactar o pacote;
 3. clona o repositório público numa pasta temporária e **espelha** o pacote nele, então o que saiu da fonte também sai de lá;
 4. mostra o `git diff --stat` e pergunta se publica (Não é o padrão; `--sim` publica sem perguntar);
-5. faz um commit "Versao gerada do commit `<commit>` do kit", com o seu `user.name` e o e-mail noreply do GitHub (`<id>+<login>@users.noreply.github.com`, lido do `gh`), e o push na `main`.
+5. faz um commit "Versao gerada do commit `<commit>` do kit", com o seu login e o e-mail noreply do GitHub (`<id>+<login>@users.noreply.github.com`, os dois lidos do `gh`; o `user.name` não entra), e o push na `main`.
 
 Sem mudança desde a última publicação, ele avisa e não faz commit. O repositório público fica em `https://github.com/<dono do origin>/dev-ai-kit` (`NOME_PUBLICO` no `instalar.py`), e o push usa a credencial do git da máquina (`gh auth setup-git`). Issue ou PR aberto lá tem de ser portado à mão para cá: o público é só saída.
 

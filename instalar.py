@@ -1357,15 +1357,15 @@ def espelhar(origem, destino):
 
 
 def autor_publico():
-    """(nome, e-mail noreply do GitHub) para o commit publico, sem expor e-mail real."""
+    """(login, e-mail noreply do GitHub) para o commit publico: nem o nome civil do
+    user.name nem o e-mail real vao para o repositorio aberto."""
     try:
-        nome = subprocess.check_output(["git", "-C", REPO, "config", "user.name"]).decode("utf-8").strip()
-        email = subprocess.check_output(
-            ["gh", "api", "user", "--jq", '"\\(.id)+\\(.login)@users.noreply.github.com"'],
-            stderr=subprocess.DEVNULL).decode("utf-8").strip()
+        login, id_ = subprocess.check_output(
+            ["gh", "api", "user", "--jq", '"\\(.login) \\(.id)"'],
+            stderr=subprocess.DEVNULL).decode("utf-8").split()
     except Exception:
         return None
-    return (nome, email) if nome and email else None
+    return (login, "%s+%s@users.noreply.github.com" % (id_, login))
 
 
 def publicar(m, url=None, autor=None, testar=True):
