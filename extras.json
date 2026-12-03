@@ -1,0 +1,72 @@
+{
+  "extras": [
+    {
+      "id": "grilling",
+      "tipo": "skill",
+      "descricao": "entrevista dura sobre um plano antes de construir",
+      "licenca": "MIT",
+      "repo": "mattpocock/skills",
+      "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "caminho": "skills/productivity/grilling",
+      "nome": "grilling"
+    },
+    {
+      "id": "grill-with-docs",
+      "tipo": "skill",
+      "descricao": "a mesma entrevista, conferindo a documentacao do projeto",
+      "licenca": "MIT",
+      "repo": "mattpocock/skills",
+      "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "caminho": "skills/engineering/grill-with-docs",
+      "nome": "grill-with-docs"
+    },
+    {
+      "id": "domain-modeling",
+      "tipo": "skill",
+      "descricao": "linguagem do dominio e registro de decisoes de arquitetura",
+      "licenca": "MIT",
+      "repo": "mattpocock/skills",
+      "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+      "caminho": "skills/engineering/domain-modeling",
+      "nome": "domain-modeling"
+    },
+    {
+      "id": "thermo-nuclear-code-quality-review",
+      "tipo": "skill",
+      "descricao": "revisao rigorosa de qualidade de codigo",
+      "licenca": "MIT",
+      "repo": "michael-denyer/pstack-claude",
+      "commit": "abedb40100a6fab56f991bfcd76834a4d9191418",
+      "caminho": "plugins/pstack/skills/thermo-nuclear-code-quality-review",
+      "nome": "thermo-nuclear-code-quality-review"
+    },
+    {
+      "id": "security-audit",
+      "tipo": "skill",
+      "descricao": "revisao de seguranca e auditoria de vulnerabilidades",
+      "licenca": "MIT",
+      "repo": "cloudflare/security-audit-skill",
+      "commit": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+      "caminho": "skills/security-audit",
+      "nome": "security-audit"
+    },
+    {
+      "id": "rea",
+      "tipo": "rea",
+      "descricao": "MCP de engenharia reversa (JavaScript, Electron, web e binarios) e a skill reverse-engineer-anything",
+      "licenca": "MIT",
+      "pacote": "rea-agents",
+      "versao": "6.8.0",
+      "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+    },
+    {
+      "id": "curadoria",
+      "tipo": "tarefa",
+      "descricao": "relatorio mensal de saude do cofre (dia 1, 9h): notas defasadas, links quebrados, fora dos indices",
+      "licenca": "do kit",
+      "script": "curadoria.py",
+      "dia": 1,
+      "hora": "09:00"
+    }
+  ]
+}

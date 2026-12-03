@@ -11,7 +11,7 @@ Configuração do Claude Code, do Codex, do Cursor e do GitHub Copilot que uso e
 | **Agente `qa`** | as quatro ferramentas | Valida a entrega no navegador, em desktop e mobile, contra os critérios de aceite. |
 | **Superpowers** | as quatro ferramentas | Plugin `obra/superpowers`, na mesma versão fixa em todas. |
 | **Segundo cérebro** | as quatro ferramentas (opcional) | Cofre de notas no Obsidian, com hooks que injetam os índices no início da sessão e cobram o registro no fim, mais o `_SISTEMA` (protocolo, regras de trabalho e de código, templates). |
-| **Guarda** | só Claude | Pede confirmação antes de migration, DACPAC, push forçado, `reset --hard` e leitura de `.env`. |
+| **Guarda** | só Claude | Pede confirmação antes de migration, DACPAC, escrita em banco, push forçado ou que apaga branch, `reset --hard`, git que descarta alteração (`clean`, `checkout --`, `restore`) e leitura de `.env` e de segredo do .NET. |
 | **Context7 e MarkItDown** | as quatro ferramentas | MCP com a documentação da biblioteca na versão do projeto, e conversão local de PDF, Word, Excel e PowerPoint em Markdown. |
 | **Compactação local** | só Claude | Compacta em ~75% da janela e guarda o que o `/compact` costuma perder. Tudo na máquina, sem modelo e sem enviar nada a terceiros. |
 
@@ -25,6 +25,8 @@ Configuração do Claude Code, do Codex, do Cursor e do GitHub Copilot que uso e
 - [Mudar a configuração](#mudar-a-configuração)
 - [Clientes e projetos](#clientes-e-projetos)
 - [Ligar e desligar peças](#ligar-e-desligar-peças)
+- [Extras](#extras)
+- [Doctor](#doctor)
 - [Status e remoção](#status-e-remoção)
 - [Compartilhar com outra pessoa](#compartilhar-com-outra-pessoa)
 - [Como funciona](#como-funciona)
@@ -114,9 +116,11 @@ O `--aplicar` oferece instalar o que falta para o kit funcionar inteiro, uma per
 - **CLI do Claude**, quando a pasta `~/.claude` existe mas o comando `claude` não (caso de quem só tem o app de desktop). Sem ela, o Superpowers do Claude não entra.
 - **CLI do Copilot**, quando o Copilot foi detectado sem ela.
 - **Node e o Playwright MCP do Claude**, que o agente `qa` usa.
-- **MarkItDown**, pelo `pip` do Python dos hooks, e os MCP do Context7 e do MarkItDown no Claude.
+- **MarkItDown**, num venv próprio (ver [Context7 e MarkItDown](#context7-e-markitdown)), e os MCP do Context7 e do MarkItDown no Claude.
 
-Usa o `winget` no Windows, o Homebrew no macOS e o `npm` no Linux; o Node no Linux fica com você. `--sim` aceita tudo sem perguntar. Sem terminal para perguntar, nada é instalado.
+Usa o `winget` no Windows, o Homebrew no macOS e o `npm` no Linux; o Node no Linux fica com você. `--sim` aceita tudo sem perguntar, menos os [extras](#extras). Sem terminal para perguntar, nada é instalado. O `winget` roda com `--accept-package-agreements` e `--accept-source-agreements` quando você aceita com `--sim`.
+
+Os extras (skills de terceiros, REA e a curadoria agendada) têm a própria pergunta, depois desta. No fim, o `--aplicar` roda o [doctor](#doctor).
 
 ### 5. Reinicie as ferramentas
 
@@ -130,6 +134,18 @@ Para máquina de cliente cuja política bloqueia o Python. O `instalar-copilot.p
 - o **MarkItDown**, que precisa de Python;
 - os **hooks do segundo cérebro**, que são Python. Sem o bloco `<segundo-cerebro>` no contexto, quem garante a leitura dos índices no início e o registro no fim é o próprio `copilot-instructions.md`. Funciona, mas depende de o agente obedecer, e nada cobra o registro no fim da tarefa;
 - o `--ligar`/`--desligar` de peças.
+
+**Máquina com bloqueio de endereço.** Antes de instalar, veja o que a rede alcança. O script testa os endereços que o kit usa (GitHub, `pip`, `npm`, `winget`, Context7 e as APIs das ferramentas) e não precisa de Python. Com `-Saida`, grava o resultado num arquivo para conferir depois:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File testar-rede.ps1 -Saida rede.txt
+```
+
+`BLOQUEADO` é endereço sem resposta. Resposta 403 pode ser a página do proxy da empresa: abra o endereço no navegador para conferir.
+
+Se a política só aceita script assinado (o `-ExecutionPolicy Bypass` não vence política definida pela empresa), o mesmo teste está em uma linha só no `testar-rede.txt`: abra o arquivo no Bloco de Notas, copie a linha inteira e cole no PowerShell. Comando colado no console não passa pela política de execução. Ele mostra o resultado e grava o `rede.txt` na pasta atual.
+
+O `curl.exe` não usa o proxy do Windows. Se ele acusar tudo bloqueado mas o navegador abrir o GitHub, a máquina sai pelo proxy da empresa: cole a linha do `testar-rede-proxy.txt`, que testa pelo proxy do sistema com a credencial do Windows, diz por qual proxy cada endereço passa e grava em `rede-proxy.txt` também a configuração de proxy da máquina. Resposta 403 que vem pelo proxy sai como `BLOQUEADO PELO PROXY?`: é o bloqueio de categoria da empresa (o Context7 e as APIs de IA costumam cair nele). Atrás de proxy, o `npm` e o Node precisam ser apontados para ele e para o certificado da empresa: o Passo 5a do [`copilot/INSTALACAO-MANUAL.md`](copilot/INSTALACAO-MANUAL.md) faz isso por comandos digitados, sem desligar a conferência de certificado. Os comandos do roteiro estão todos no `comandos-copilot.txt`, para abrir no Bloco de Notas da própria máquina e colar um por vez.
 
 Antes, confira se a política deixa rodar script. O `-ExecutionPolicy Bypass` não vence política definida por GPO (`MachinePolicy` ou `UserPolicy`), nem AppLocker:
 
@@ -161,13 +177,13 @@ As respostas ficam em `maquina.json`, se ele ainda não existir, e o estado em `
 
 ## Comandos do instalador
 
-Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que faria.
+Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que faria. Opção que ele não conhece sai com 2, sem fazer nada: um erro de digitação não vira instalação.
 
 | Opção | O que faz |
 |---|---|
 | `--aplicar` | Instala ou atualiza. Com `--forcar`, sobrescreve também o que foi editado na máquina. |
 | `--diff` | Mostra o que mudaria, com diff. |
-| `--status` | Versão do kit, Superpowers, MCP do Claude, versão do MarkItDown, peças desligadas e erros dos hooks. |
+| `--status` | Versão do kit, Superpowers, MCP do Claude, versão do MarkItDown, peças desligadas, extras instalados e erros dos hooks. |
 | `--remover` | Desfaz a instalação (pergunta antes). |
 | `--coletar` | Traz para o repositório o que foi editado na máquina. |
 | `--gerar` | Refaz os arquivos gerados a partir de `fontes/`. |
@@ -175,8 +191,11 @@ Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que f
 | `--ferramentas=claude,codex` | Fixa as ferramentas, no lugar da detecção. |
 | `--sim` | Aceita sem perguntar a instalação do que falta. |
 | `--cliente=nome=pasta` | Mapeia um cliente; com `--niveis=2`, uma contratante com clientes finais. |
-| `--desligar=` / `--ligar=` | Desliga ou religa peças, sem desinstalar. |
+| `--desligar=` / `--ligar=` | Desliga ou religa peças e extras (pelo id), sem desinstalar. |
+| `--extras=a,b` / `--sem-extras` | Escolhe os [extras](#extras) sem a pergunta: só os listados, ou nenhum. |
 | `--testar-mcp` | Testa o Context7 e o MarkItDown falando o protocolo MCP de verdade. |
+| `--doctor` | Confere a máquina item a item, só leitura; sai 1 se houver FALHA. Ver [Doctor](#doctor). |
+| `--rede` | Junto com `--doctor` ou `--aplicar`, liga o teste de rede dos MCP (Context7 e MarkItDown). Sem ele, nada sai da máquina. |
 | `--empacotar` | Gera um zip do kit para outra pessoa, sem dado pessoal. |
 | `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público. |
 | `--publicar-web` | Publica no gist os scripts de `web/`. |
@@ -197,11 +216,19 @@ python instalar.py --diff
 python instalar.py --aplicar
 ```
 
-Todo arquivo sobrescrito ganha backup em `~/.claude/backups/dev-ai-setup/<data-hora>/`. O `--aplicar` mantém os 10 backups mais novos e apaga o estado de sessão com mais de 30 dias.
+Todo arquivo sobrescrito ganha backup em `~/.claude/backups/dev-ai-setup/<data-hora>/`. O `--aplicar` mantém os 10 backups mais novos e apaga o estado de sessão com mais de 30 dias. A primeira versão de cada arquivo que o kit mexeu fica também em `backups/dev-ai-setup/original/`, que a rotação não apaga: é o que a máquina tinha antes do kit.
+
+**Antes de gravar**, o instalador lê os JSON e TOML da máquina que vai mesclar (`settings.json`, `~/.claude.json`, `hooks.json`, `config.toml`, os `mcp.json`). Se algum estiver inválido, ele não grava nada nesse arquivo, lista a falha no quadro de pendências e deixa o arquivo como está. Arquivo com BOM é lido normalmente.
+
+**Arquivo que saiu do repositório sai da máquina.** Se o kit instalou um arquivo e a origem dele foi removida do repositório, o `--aplicar` e o `--remover` o tiram, com backup. Se ele foi editado na máquina, fica, com um aviso.
+
+**O fim do `--aplicar`** tem um quadro de pendências com o que falhou (`!!`) e o que merece atenção (`aviso`). A saída é 1 se houver alguma falha, e 0 se houver só aviso.
 
 **Edição feita na máquina não é sobrescrita.** O instalador guarda em `~/.claude/dev-ai-setup.json` a assinatura de cada arquivo que instalou. Se o arquivo mudou na máquina desde então, ele aparece como `EDITADO NA MAQUINA` e fica como está. Para resolver:
 - `--coletar` traz a edição para o repositório;
 - `--aplicar --forcar` descarta a edição e instala a versão do repositório.
+
+**O Superpowers e o Playwright ficam em versão fixa.** O Playwright MCP entra como `@playwright/mcp@0.0.86` (`PLAYWRIGHT_VERSAO`), não mais `@latest`. Uma entrada antiga com `@latest` no Claude, no Cursor ou no Copilot não é trocada sozinha (servidor com o mesmo nome fica como está); o `--doctor` a aponta, e para corrigir é remover a entrada e rodar o `--aplicar`.
 
 **O Superpowers fica numa versão fixa** (`SUPERPOWERS_REF` no `instalar.py`, hoje `v7.0.2`), igual no Claude, no Codex, no Cursor e no Copilot. O `--aplicar` leva todas para essa versão. Para atualizar, troque a constante, rode os testes, commite e aplique em cada máquina.
 
@@ -254,6 +281,14 @@ python instalar.py --cliente=cliente-b=D:/Dev/ClienteB --niveis=2
 
 Nos dois casos, vale a partir da próxima sessão.
 
+**No `instalar-copilot.ps1`**, o `-Clientes` sozinho deixaria os clientes sem pasta. O `-Pastas` informa as pastas de cada cliente, na ordem do `-Clientes`, com os clientes separados por `|` e as pastas de um cliente por `;`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File instalar-copilot.ps1 -Cofre D:/segundo-cerebro -Clientes a,b -Pastas 'D:/a1;D:/a2|D:/b' -Aplicar
+```
+
+O `instalar.py`, quando o `maquina.json` traz clientes sem pasta, pergunta por elas.
+
 **E-mail de commit por contratante.** Na primeira sessão num repositório git de um cliente do mapa, o agente pergunta uma vez qual e-mail aquela contratante espera nos commits, sugerindo os que você já usou ali, e grava com `mapear.py --cliente <nome> --email <email>` (`--email -` desliga a checagem). Depois disso, se o `user.email` do repositório for outro, o início da sessão traz um aviso para corrigir antes do primeiro commit. Os e-mails ficam só no `config.json` da máquina.
 
 ## Ligar e desligar peças
@@ -280,6 +315,79 @@ A escolha fica em `~/.claude/dev-ai-setup-pecas.json`, lida pelo instalador e pe
 
 > **Não verificado** (2026-11-25): se o Codex respeita o `enabled = false` do Superpowers e se o Cursor deixa de importar um plugin desligado no Claude.
 
+## Extras
+
+Peças de terceiros e uma tarefa agendada, que o `--aplicar` oferece uma a uma. O manifesto é o `extras.json`; o código de terceiros é baixado na hora da instalação e nunca entra neste repositório nem no pacote público, só a referência.
+
+| Id | Tipo | Origem | Caminho | Commit | Licença |
+|---|---|---|---|---|---|
+| `grilling` | skill | `mattpocock/skills` | `skills/productivity/grilling` | `fe3b143` | MIT |
+| `grill-with-docs` | skill | `mattpocock/skills` | `skills/engineering/grill-with-docs` | `fe3b143` | MIT |
+| `domain-modeling` | skill | `mattpocock/skills` | `skills/engineering/domain-modeling` | `fe3b143` | MIT |
+| `thermo-nuclear-code-quality-review` | skill | `michael-denyer/pstack-claude` | `plugins/pstack/skills/thermo-nuclear-code-quality-review` | `abedb40` | MIT |
+| `security-audit` | skill | `cloudflare/security-audit-skill` | `skills/security-audit` | `c1c8a8c` | MIT |
+| `rea` | pacote npm | `rea-agents` 6.8.0 | skill `reverse-engineer-anything` e MCP no Claude | versão fixa | MIT |
+| `curadoria` | tarefa | do kit | `curadoria.py`, dia 1 às 9h | do kit | do kit |
+
+As skills vão para `~/.claude/skills/` (Claude) e `~/.agents/skills/` (Codex, Cursor e Copilot), na versão do commit fixo.
+
+**A pergunta.** O `--aplicar` pergunta por extra, com Não como padrão. O `--sim` não alcança os extras: quem aceita tudo sem olhar não instala código de terceiros. Sem terminal para perguntar, o extra fica sem resposta, com um aviso, e nada é instalado. Para escolher sem a pergunta:
+
+```bash
+python instalar.py --aplicar --extras=grilling,security-audit
+```
+
+```bash
+python instalar.py --aplicar --sem-extras
+```
+
+A escolha fica no estado da máquina, e o `--aplicar` seguinte não pergunta de novo. O `--desligar=` e o `--ligar=` aceitam o id de um extra: desligar tira a skill (ou a tarefa) da máquina, e religar a instala de novo, na versão do manifesto.
+
+**Pasta que já existe.** Se o destino da skill já existe e não é do kit, o instalador pergunta antes de adotá-lo (Não é o padrão). Adotado, vira do kit e é atualizado com o manifesto. Recusado, fica como está e a pergunta não volta.
+
+**Atualizar uma versão fixa.** Cada extra aponta para um commit completo, que não muda sozinho. Para subir:
+1. edite o `commit` (ou a `versao`, no REA) em `extras.json`;
+2. rode os testes, e uma vez com a rede ligada, para o teste que baixa o commit de verdade:
+   ```powershell
+   $env:DEV_AI_SETUP_REDE = "1"; python -m unittest discover tests
+   ```
+3. commite;
+4. rode `python instalar.py --aplicar` em cada máquina.
+
+**REA** (`rea-agents`, engenharia reversa de JavaScript, Electron, web e binários). Precisa de um Node na faixa do próprio pacote (`^22.23.4 || ^24.22.1 || >=26.12.1`, lida do `extras.json`). O instalador procura um Node compatível e instala o pacote com o `npm` que acompanha aquele Node, não com o primeiro `npm` do PATH. Registra o MCP no Claude com o catálogo completo de ferramentas: na 6.8.0 não há filtro por família, então todas as ferramentas do REA aparecem na lista do Claude. Só entra no Claude. O `--doctor` confere o Node, a versão do pacote e o registro.
+
+**Curadoria agendada.** O extra `curadoria` só é oferecido com o segundo cérebro e agenda o `curadoria.py` no dia 1, às 9h, no agendador de cada sistema: `schtasks` no Windows, um LaunchAgent no macOS e uma linha de crontab no Linux. Ver [Segundo cérebro em cada ferramenta](#segundo-cérebro-em-cada-ferramenta). Se o app do Claude ainda tem a tarefa antiga `curadoria-mensal-cofre` (Scheduled tasks), o kit avisa para apagá-la lá: com as duas, o relatório sai em dobro. O `--doctor` confere que a tarefa existe e que aponta para o lançador atual.
+
+## Doctor
+
+Confere a máquina item a item e **só lê**: nada é gravado na máquina, e os hooks rodam numa cópia temporária. Cada linha sai como `OK`, `AVISO` ou `FALHA`, com o comando de correção embaixo quando há.
+
+```bash
+python instalar.py --doctor
+```
+
+| Grupo | O que confere |
+|---|---|
+| `base` | Python (3.9 ou mais novo), git, `maquina.json` e o estado do kit |
+| `instalacao` | cada arquivo do kit na máquina contra o repositório: ausente, desatualizado ou editado na máquina |
+| `clis` | Claude, Codex, Cursor e Copilot detectados, e `claude` duplicado de outra instalação |
+| `superpowers` | versão instalada em cada ferramenta contra a fixa |
+| `mcp` | Playwright, Context7 e MarkItDown em cada ferramenta; Playwright em `@latest` ou em outra versão é `AVISO`; o MarkItDown é testado com limite de 15 s |
+| `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 4 partes do `SessionStart` juntas contra o texto inteiro |
+| `guarda` | uma pergunta e um silêncio de verdade, pelo pipe do hook |
+| `cofre` | repositório git (cofre dentro de outro repositório é `FALHA`), `user.email`, trava velha do git e pastas fora das categorias |
+| `extras` | cada extra instalado na versão do manifesto, o Node e o pacote do REA, e a tarefa da curadoria |
+
+A última linha resume, por exemplo `doctor: 45 ok, 6 aviso(s), 0 falha(s)`. A saída é 1 se houver `FALHA` e 0 só com `AVISO`.
+
+Nada sai da máquina por padrão. Com `--rede`, o grupo `mcp` também fala o protocolo MCP com o Context7 e converte um arquivo no MarkItDown:
+
+```bash
+python instalar.py --doctor --rede
+```
+
+O `--aplicar` termina com o mesmo doctor, e a falha dele entra no quadro de pendências. O `--rede` vale nele também.
+
 ## Status e remoção
 
 ```bash
@@ -294,12 +402,12 @@ Desfaz a instalação (pergunta antes):
 python instalar.py --remover
 ```
 
-O `--remover` tira os arquivos instalados pelo kit, os hooks do segundo cérebro (Claude, Codex, Cursor e Copilot) e o `executar.cmd`, sempre com backup. Ficam:
+O `--remover` tira os arquivos instalados pelo kit, os hooks do segundo cérebro (Claude, Codex, Cursor e Copilot), o `executar.cmd` e as skills dos extras, sempre com backup; a tarefa agendada da curadoria também sai. Ficam:
 - os arquivos editados na máquina depois da instalação;
 - o cofre e o `_SISTEMA`;
 - o `config.json` do hook;
 - os plugins e o Obsidian;
-- os servidores MCP (Playwright, Context7 e MarkItDown) e o pacote do MarkItDown. Para tirar: `claude mcp remove <nome> --scope user`, a seção `[mcp_servers.<nome>]` do `config.toml` do Codex, a entrada nos JSONs do Cursor e do Copilot, e `pip uninstall markitdown-mcp markitdown`.
+- os servidores MCP (Playwright, Context7 e MarkItDown) e o venv do MarkItDown (`~/.claude/hooks/venv-markitdown`; quem instalou antes pelo `pip` do sistema tem o pacote lá). Para tirar: `claude mcp remove <nome> --scope user`, a seção `[mcp_servers.<nome>]` do `config.toml` do Codex, a entrada nos JSONs do Cursor e do Copilot, e apagar a pasta do venv (ou `pip uninstall markitdown-mcp markitdown`, no caso antigo).
 
 ## Compartilhar com outra pessoa
 
@@ -376,7 +484,7 @@ O que muda entre os sistemas (pastas do VS Code e do Obsidian, instalação do O
 
 Os scripts ficam em `~/.claude/hooks/segundo-cerebro/`.
 
-**Claude.** O `SessionStart` injeta o protocolo e os índices do cofre filtrados para o cliente da pasta; o `Stop` cobra o registro no fim do trabalho. O Claude Code corta cada `additionalContext` em 10.000 caracteres e, acima disso, entrega ao modelo só um preview de 2.000 e o caminho de um arquivo que ele não manda ler. O protocolo e os índices passam de 20 mil, e até 2026-11-22 chegavam só até o começo do protocolo. Como o teto vale por hook, o instalador registra 4 entradas do `session_start.py`, com `--parte 1` a `--parte 4`. Cada uma monta o mesmo contexto e devolve um pedaço de até 9.500 caracteres, quebrado em fim de linha e marcado `[segundo-cerebro: parte k de n]`. Hoje dá 3 partes; a 4ª é folga e sai vazia. O que passar de 4 partes é cortado com aviso no texto e uma linha no `erro.log`. Sem `--parte`, o script devolve o texto inteiro, como o `--aplicar` usa para conferir o hook.
+**Claude.** O `SessionStart` injeta o protocolo e os índices do cofre filtrados para o cliente da pasta; o `Stop` cobra o registro no fim do trabalho, decidindo pelo transcript da própria sessão (houve trabalho nela e ela ainda não registrou no cofre), não pelo último commit do cofre, que outra sessão ou ferramenta pode ter feito. O Claude Code corta cada `additionalContext` em 10.000 caracteres e, acima disso, entrega ao modelo só um preview de 2.000 e o caminho de um arquivo que ele não manda ler. O protocolo e os índices passam de 20 mil, e até 2026-11-22 chegavam só até o começo do protocolo. Como o teto vale por hook, o instalador registra 4 entradas do `session_start.py`, com `--parte 1` a `--parte 4`. O espaço dos índices é dividido por categoria: preferências e decisões entram inteiras, e o resto do orçamento é repartido em partes iguais entre as demais categorias, sem cortar linha no meio. O que não cabe na cota de uma categoria perde primeiro o resumo (fica o título) e, se ainda não couber, o título também, com um aviso no texto. O contexto é calculado uma vez por sessão e guardado, para as partes não o recalcularem. Cada parte monta o mesmo contexto e devolve um pedaço de até 9.500 caracteres, quebrado em fim de linha e marcado `[segundo-cerebro: parte k de n]`. Hoje dá 3 partes; a 4ª é folga e sai vazia. O que passar de 4 partes é cortado com aviso no texto e uma linha no `erro.log`. Sem `--parte`, o script devolve o texto inteiro, como o `--aplicar` usa para conferir o hook.
 
 **Codex.** Hooks em `~/.codex/hooks.json`, instalados só se `~/.codex` existir. O `SessionStart` injeta os mesmos índices do Claude. O `Stop` versiona o cofre e cobra o registro uma vez por trabalho novo. Ele decide pelo git, comparando o repositório da sessão e o cofre com o estado do início da sessão, porque o transcript do Codex não é interface estável. **O Codex só roda hook aprovado**: depois de instalar, aprove os dois na tela de hooks do Codex.
 
@@ -396,7 +504,7 @@ O relatório sai no stdout e em `state/curadoria-AAAA-MM-DD.md`, com:
 - `[[link]]` sem nota de destino (fora de bloco de código);
 - nota sem linha em nenhum índice.
 
-Contradição entre notas exige leitura e fica fora do script. A rodada periódica (mensal basta) é uma tarefa agendada do Claude que roda o script e resume o relatório.
+Contradição entre notas exige leitura e fica fora do script. A rodada mensal é o extra `curadoria`, oferecido só com o segundo cérebro: o `--aplicar` pergunta e, aceito, agenda `curadoria.py` no dia 1, às 9h, no agendador do sistema (`schtasks` no Windows, LaunchAgent no macOS, uma linha de crontab no Linux), sem modelo. A primeira sessão depois de cada relatório novo mostra uma linha com a data, o número de avisos e o caminho; `--desligar=curadoria` e `--remover` tiram a tarefa. Se o app do Claude ainda tem a tarefa `curadoria-mensal-cofre` (Scheduled tasks), o kit avisa para apagá-la lá, para o relatório não sair duas vezes. Se a máquina estiver desligada às 9h do dia 1, a rodada daquele mês não acontece; rode `curadoria.py` à mão. No macOS, com o cofre em `~/Documents`, na Mesa ou no iCloud Drive, o LaunchAgent pode ser barrado pela privacidade do sistema (TCC) e a rodada falha calada: dê Acesso Total ao Disco ao Python dos hooks ou rode `curadoria.py` à mão.
 
 ### Superpowers
 
@@ -415,24 +523,30 @@ Um hook `PreToolUse` (`~/.claude/hooks/guarda/guarda.py`, matcher `Bash|PowerShe
 - migration de banco: `dotnet ef database update|drop`, `Update-Database`, `Drop-Database`, e os equivalentes de Prisma, Django, Laravel, Rails, Alembic, Flyway, Liquibase, Knex, Sequelize e TypeORM;
 - publicação de DACPAC: `SqlPackage /Action:Publish`, build de `.sqlproj` com o alvo `Publish`, `Publish-DbaDacPackage` e `DacServices`;
 - `git push` com `--force`, `-f`, `--force-with-lease` ou refspec com `+`, e `git reset --hard`;
-- leitura de `.env` e `.env.<algo>` (pelo `Read`, pelo `Grep` ou citado num comando). Modelo sem segredo passa: `.env.example`, `.sample`, `.template`, `.dist`, `.defaults`, `.schema`.
+- `git push` que apaga no remoto: `--delete`, `-d` ou refspec que começa com `:`;
+- git que descarta alteração da árvore: `git clean` (menos com `-n`/`--dry-run`), `git checkout` com `--`, `.` ou `-f`, e `git restore` que mexe na árvore (sem `--staged`, ou com `--worktree`);
+- escrita em banco por cliente SQL (`sqlcmd`, `psql`, `mysql`, `sqlite3`, `Invoke-Sqlcmd`): com um verbo de escrita no comando (`insert`, `update`, `delete`, `merge`, `drop`, `alter`, `truncate`, `create`) ou com script que o hook não consegue ler (`-i`, `-f`, `--file`, `-InputFile`, redirecionamento ou pipe). Um `select` simples passa;
+- leitura de `.env` e `.env.<algo>` (pelo `Read`, pelo `Grep` ou citado num comando). Modelo sem segredo passa: `.env.example`, `.sample`, `.template`, `.dist`, `.defaults`, `.schema`;
+- segredo do .NET: `dotnet user-secrets list|set|remove|clear` (o `init` passa), o `secrets.json` da pasta `UserSecrets` e certificado `.pfx`/`.p12`, pelo `Read`, pelo `Grep` ou citado num comando.
 
 Você aprova na hora e o Claude segue. No modo auto a caixa também aparece, porque pergunta de hook não vai para o classificador (doc `hooks`).
 
-**Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), os segredos do .NET (`appsettings.*.json`, `dotnet user-secrets`) e `git clean`, `git checkout -- .` e `git push --delete`.
+**Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Isso vale também para o cliente SQL: um verbo dentro de um `select` ou o nome do cliente numa mensagem de commit também perguntam. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), o `appsettings.*.json` (o agente lê o tempo todo, e perguntar a cada leitura viraria clique automático), `git switch --discard-changes` e `git stash drop`/`clear`.
 
 Entra com ou sem o segundo cérebro, só no Claude: Codex, Cursor e Copilot não têm a guarda. Erro do script não trava a sessão e vai para `~/.claude/hooks/guarda/state/erro.log`, que o `--status` conta.
 
 ### Context7 e MarkItDown
 
 - **Context7:** o agente busca a documentação de uma biblioteca na versão que o projeto usa (Angular 15 e 17, .NET 6 e 8), em vez de lembrar a API de outra versão. Entra como servidor remoto, `https://mcp.context7.com/mcp`, sem Node e sem chave (limite gratuito). A consulta, com o nome da biblioteca e o assunto, vai para o servidor da Upstash; o código do projeto não vai. Para pedir de forma explícita, diga "use context7" no pedido.
-- **MarkItDown** (Microsoft): converte PDF, Word, Excel, PowerPoint, HTML e outros em Markdown, na máquina. Entra como pacote Python no mesmo Python dos hooks, em versão fixa (`markitdown[all]==0.1.9` e `markitdown-mcp==0.0.1a8`, na constante `MARKITDOWN_PACOTES`), com a pergunta de sempre antes do `pip install`. Exige Python 3.10 ou mais novo. A conversão é local: o MarkItDown só usa a rede quando recebe uma URL `http(s)` ou é configurado para o Azure Document Intelligence, e o kit não configura.
+- **MarkItDown** (Microsoft): converte PDF, Word, Excel, PowerPoint, HTML e outros em Markdown, na máquina. Entra em venv próprio, `~/.claude/hooks/venv-markitdown`, criado com o primeiro Python 3.10 ou mais novo que rodar de verdade, em versão fixa (`markitdown[all]==0.1.9` e `markitdown-mcp==0.0.1a8`, na constante `MARKITDOWN_PACOTES`), com a pergunta de sempre antes de instalar. O venv evita o `pip` do sistema recusando a instalação no Linux e no macOS (PEP 668) e não depende do Python dos hooks. Quem instalou antes pelo `pip` do Python dos hooks continua funcionando: sem o venv, o kit usa o pacote que achar lá, e o venv só é criado numa instalação nova do MarkItDown. A conversão é local: o MarkItDown só usa a rede quando recebe uma URL `http(s)` ou é configurado para o Azure Document Intelligence, e o kit não configura.
 
 O MarkItDown traz dois jeitos de usar: o MCP (`convert_to_markdown`, que recebe um `file://` e devolve o texto inteiro para a conversa) e a CLI, melhor para arquivo grande porque grava em disco e o agente lê só o trecho que precisa:
 
 ```bash
-python -m markitdown contrato.pdf -o contrato.md
+~/.claude/hooks/venv-markitdown/bin/python -m markitdown contrato.pdf -o contrato.md
 ```
+
+No Windows, o Python do venv é `~/.claude/hooks/venv-markitdown/Scripts/python.exe`.
 
 Onde cada um entra:
 
@@ -443,7 +557,7 @@ Onde cada um entra:
 | Cursor | `~/.cursor/mcp.json` |
 | Copilot | `~/.copilot/mcp-config.json` (`type: "http"` no Context7) |
 
-O MCP do MarkItDown só é registrado depois que o pacote está instalado: sem ele, o servidor quebraria em toda sessão. O comando dele é o caminho absoluto do Python (`python.exe -m markitdown_mcp`); se o Python mudar de lugar, apague a entrada `markitdown` e rode o `--aplicar` de novo. Servidor que já existe com o mesmo nome fica como está, nas quatro ferramentas. O `instalar-copilot.ps1` grava só o Context7.
+O MCP do MarkItDown só é registrado depois que o pacote está instalado: sem ele, o servidor quebraria em toda sessão. O comando dele é o caminho absoluto do Python do venv (`python -m markitdown_mcp`); se o venv mudar de lugar, apague a entrada `markitdown` e rode o `--aplicar` de novo. Servidor que já existe com o mesmo nome fica como está, nas quatro ferramentas. O `instalar-copilot.ps1` grava só o Context7.
 
 Para provar que os dois funcionam:
 
@@ -489,6 +603,9 @@ Rode antes de commitar mudança no instalador ou nos hooks. Os testes rodam em p
 | Dependências | instalação do que falta (CLIs, Node, Playwright), com a pergunta, o `--sim` e a falta de terminal; sintaxe dos scripts de entrada e dos de instalação pela web |
 | Context7 e MarkItDown | `claude mcp add` só do que falta; MarkItDown registrado só com o pacote instalado; `pip install` na versão fixa e o comando à mostra quando falha; mescla no Cursor e no Copilot igual à do `instalar-copilot.ps1`; `config.toml` do Codex (uma vez só, CRLF mantido, seção do usuário intocada, TOML válido); cliente MCP do `--testar-mcp` contra servidores falsos, por stdio e por HTTP com SSE e sessão |
 | Pacote | checagem de privacidade; saída da instalação pela web e do clone do README |
+| Doctor | cada grupo com máquina boa e máquina quebrada, o que é `AVISO` e o que é `FALHA`, só leitura, hooks pelo comando gravado, `--rede` fora do padrão, e o doctor no fim do `--aplicar` |
+| Extras | manifesto (commit completo, licença, nome seguro no Windows), pergunta com `--sim` e sem terminal, `--extras=` e `--sem-extras`, adoção de pasta, troca por rename, ligar e desligar, REA com Node compatível, tarefa agendada por sistema; o download de verdade só com `DEV_AI_SETUP_REDE=1` |
+| Robustez | pré-checagem de JSON e TOML, quadro de pendências e códigos de saída, órfãos com backup, backup do original, Playwright em versão fixa, MarkItDown em venv, guarda de banco, `Stop` pelo transcript, orçamento dos índices, nenhum teste lendo stdin |
 
 Dois testes usam as ferramentas de verdade. O do MarkItDown converte um arquivo pela CLI e pelo MCP e roda sempre que o pacote está instalado (sem rede). O do Context7 vai à internet e só roda com a variável `DEV_AI_SETUP_REDE=1`:
 

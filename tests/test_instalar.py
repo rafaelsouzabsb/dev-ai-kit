@@ -5,6 +5,7 @@ Nada aqui toca em ~/.claude, ~/.codex nem no cofre real: tudo roda em pastas
 temporárias, com os caminhos do instalador trocados durante o teste.
 """
 import glob
+import hashlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -39,21 +41,51 @@ REAIS = [plataforma.vscode_settings()] + [os.path.expanduser(p) for p in (
                                          "~/.cursor/hooks.json",
                                          "~/.copilot/hooks/segundo-cerebro.json",
                                          "~/.agents/skills/demanda/SKILL.md",
-                                         "~/.claude/hooks/guarda/guarda.py")]
+                                         "~/.claude/hooks/guarda/guarda.py", "~/.claude.json",
+                                         "~/.claude/hooks/venv-markitdown")]
 REAIS.append(instalar.VSCODE_SETTINGS)
+REAIS.append(instalar.MAQUINA)
+REAIS.append(os.path.join(instalar.LAUNCHAGENTS, "dev-ai-setup.curadoria.plist"))
+
+
+def _mcp_servers(p):
+    # o Claude Code regrava o ~/.claude.json o tempo todo; o que o instalador mexe e so isto
+    for tentativa in range(3):
+        try:
+            with io.open(p, encoding="utf-8") as f:
+                dados = json.load(f)
+            texto = json.dumps(dados.get("mcpServers"), sort_keys=True)
+            return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+        except ValueError:
+            time.sleep(0.2)
+    return "ilegivel"
+
+
+def foto_de(p):
+    if not os.path.exists(p):
+        return None
+    if os.path.basename(p) == ".claude.json":
+        return _mcp_servers(p)
+    return os.path.getmtime(p)
 
 
 def _foto():
-    return {p: (os.path.getmtime(p) if os.path.exists(p) else None) for p in REAIS}
+    return {p: foto_de(p) for p in REAIS}
 
 
 _ANTES = _foto()
 
 
-def tearDownModule():
+def conferir_maquina():
+    """tearDownModule de todo modulo que importa esta base: a foto e tirada uma vez so,
+    no primeiro import, e cada modulo confere ao terminar."""
     depois = _foto()
     mexidos = [p for p in REAIS if _ANTES[p] != depois[p]]
     assert not mexidos, "TESTE MEXEU NA MAQUINA REAL: %s" % mexidos
+
+
+def tearDownModule():
+    conferir_maquina()
 
 COM_UM = {"sc": True, "cofre": "D:/Cofres/notas", "clientes": {"pessoal": ["D:/Dev"]},
           "ferramentas": {"claude", "codex"}}
@@ -246,29 +278,43 @@ class Mesclas(unittest.TestCase):
         self.assertIn("terceiro", novo)
 
 
+def _input_proibido(pergunta=""):
+    raise AssertionError("teste leu stdin: %r" % pergunta)
+
+
 class EdicaoNaMaquina(unittest.TestCase):
     """--aplicar nao sobrescreve o que foi editado na maquina desde a ultima instalacao."""
 
     def setUp(self):
+        import builtins
+        self.addCleanup(setattr, builtins, "input", builtins.input)
+        builtins.input = _input_proibido
         self.tmp = tempfile.mkdtemp()
         # TODO caminho de ~ usado pelo instalador precisa ser trocado aqui; um que escape
         # faz o teste mexer na maquina real (aconteceu com LANCADOR e CODEX_HOOKS)
-        nomes = ("CLAUDE", "ESTADO", "HOOKDIR", "CODEX", "SETTINGS", "REGRAS_LOCAL", "BACKUP",
+        nomes = ("CLAUDE", "ESTADO", "HOOKDIR", "CODEX", "SETTINGS", "REGRAS_LOCAL", "BACKUP", "BACKUP_ORIGINAL",
                  "LANCADOR", "CODEX_HOOKS", "AGENTSMD", "AGENTS_SKILLS", "CONFIG",
                  "CURSOR", "COPILOT", "VSCODE_SETTINGS", "PECAS_ARQ", "GUARDADIR",
                  "instalar_superpowers", "instalar_superpowers_codex",
                  "instalar_superpowers_cursor", "instalar_superpowers_copilot",
                  "instalar_dependencias", "instalar_mcp_claude", "ajustar_superpowers",
-                 "instalar_markitdown", "mcp_codex", "markitdown_versao")
+                 "instalar_markitdown", "mcp_codex", "markitdown_versao", "CLAUDE_JSON",
+                 "VENV_MARKITDOWN", "MAQUINA", "LAUNCHAGENTS")
         self.orig = {k: getattr(instalar, k) for k in nomes}
+        del instalar.PENDENCIAS[:]
+        self.addCleanup(instalar.PENDENCIAS.__delitem__, slice(None))
         instalar.CLAUDE = os.path.join(self.tmp, ".claude")
+        instalar.CLAUDE_JSON = os.path.join(self.tmp, ".claude.json")
         instalar.ESTADO = os.path.join(instalar.CLAUDE, "dev-ai-setup.json")
         instalar.PECAS_ARQ = os.path.join(instalar.CLAUDE, "dev-ai-setup-pecas.json")
         instalar.HOOKDIR = os.path.join(instalar.CLAUDE, "hooks", "segundo-cerebro")
         instalar.GUARDADIR = os.path.join(instalar.CLAUDE, "hooks", "guarda")
+        instalar.VENV_MARKITDOWN = os.path.join(self.tmp, "venv-markitdown")
+        instalar.MAQUINA = os.path.join(self.tmp, "maquina.json")
         instalar.LANCADOR = os.path.join(instalar.HOOKDIR, plataforma.nome_lancador())
         instalar.CONFIG = os.path.join(instalar.HOOKDIR, "config.json")
         instalar.CODEX = os.path.join(self.tmp, "sem-codex")
+        instalar.LAUNCHAGENTS = os.path.join(self.tmp, "LaunchAgents")
         instalar.CODEX_HOOKS = os.path.join(instalar.CODEX, "hooks.json")
         instalar.AGENTSMD = os.path.join(instalar.CODEX, "AGENTS.md")
         instalar.AGENTS_SKILLS = os.path.join(self.tmp, ".agents", "skills")
@@ -278,6 +324,7 @@ class EdicaoNaMaquina(unittest.TestCase):
         instalar.SETTINGS = os.path.join(instalar.CLAUDE, "settings.json")
         instalar.REGRAS_LOCAL = os.path.join(instalar.CLAUDE, "regras")
         instalar.BACKUP = os.path.join(self.tmp, "backup")
+        instalar.BACKUP_ORIGINAL = os.path.join(self.tmp, "backup", "original")
         instalar.instalar_superpowers = lambda aplicar: False
         instalar.instalar_superpowers_codex = lambda aplicar: False
         instalar.instalar_superpowers_cursor = lambda aplicar: False
@@ -302,7 +349,7 @@ class EdicaoNaMaquina(unittest.TestCase):
             instalar.aplicar(self.m)
             alvo = os.path.join(instalar.REGRAS_LOCAL, "REGRAS-CODIGO.md")
             instalar.gravar(alvo, instalar.ler(alvo) + "\nlinha editada na maquina\n")
-            mudancas, _, _, conflitos, _ = instalar.comparar(self.m, False)
+            mudancas, _, conflitos, _ = instalar.comparar(self.m, False)
             self.assertIn("regras/REGRAS-CODIGO.md", conflitos)
             self.assertNotIn("regras/REGRAS-CODIGO.md", [x[2] for x in mudancas])
             instalar.aplicar(self.m)
@@ -673,6 +720,12 @@ class InstaladorCopilotPowerShell(EdicaoNaMaquina):
         self.assertNotIn("  muda ", segunda, "segunda vez nao muda nada")
         self.assertEqual(instalar.configs_json(m), [], "o Python ve os JSONs como em dia")
 
+    def test_pastas_dos_clientes_vao_para_o_maquina_json(self):
+        cofre = os.path.join(self.tmp, "cofre").replace("\\", "/")
+        self.rodar("-Cofre", cofre, "-Clientes", "a,b", "-Pastas", "D:/A;D:/A2|D:/B", "-Aplicar")
+        mq = json.loads(instalar.ler(os.path.join(self.tmp, "maquina.json")))
+        self.assertEqual(mq["clientes"], {"a": ["D:/A", "D:/A2"], "b": ["D:/B"]})
+
     def test_com_cofre_igual_ao_python_e_esqueleto_igual(self):
         cofre = os.path.join(self.tmp, "cofre").replace("\\", "/")
         self.rodar("-Cofre", cofre, "-Clientes", "cli-a,pessoal", "-Aplicar")
@@ -719,6 +772,12 @@ class InstaladorCopilotPowerShell(EdicaoNaMaquina):
         instalar.gravar(arq, '{"segundo_cerebro": false}\n')
         self.rodar("-Cofre", os.path.join(self.tmp, "cofre"), "-Aplicar")
         self.assertEqual(instalar.ler(arq), '{"segundo_cerebro": false}\n')
+
+    def test_escolha_dos_extras_sobrevive_ao_script(self):
+        extras = {"grilling": {"aceito": True, "adotado": {"C:/x": False}}}
+        instalar.gravar(instalar.ESTADO, json.dumps({"instalados": {}, "extras": extras}))
+        self.rodar("-SemCofre", "-Aplicar")
+        self.assertEqual(json.loads(instalar.ler(instalar.ESTADO))["extras"], extras)
 
     def test_script_so_tem_ascii(self):
         # o Windows PowerShell 5.1 le .ps1 sem BOM como ANSI e estraga o acento literal
@@ -961,15 +1020,17 @@ class Dependencias(unittest.TestCase):
         self.rodados = []
         for nome, valor in (
                 ("CLAUDE_JSON", os.path.join(self.tmp, ".claude.json")),
+                ("VENV_MARKITDOWN", os.path.join(self.tmp, "venv-markitdown")),
                 ("instalar_pacote", lambda cmd: self.rodados.append(cmd) or True),
                 ("run", lambda cmd, rotulo: self.rodados.append(cmd) or True),
                 ("dependencia_presente", lambda nome: False),
                 ("markitdown_versao", lambda: None)):
             self.addCleanup(setattr, instalar, nome, getattr(instalar, nome))
             setattr(instalar, nome, valor)
+        self.orig_py310 = instalar.python310
         instalacao = plataforma.instalacao
         self.addCleanup(setattr, plataforma, "instalacao", instalacao)
-        plataforma.instalacao = lambda nome: ("pm install " + nome, ["pm", "install", nome])
+        plataforma.instalacao = lambda nome, sim=False: ("pm install " + nome, ["pm", "install", nome])
         self.saida = io.StringIO()
         self.addCleanup(setattr, sys, "stdout", sys.stdout)
         sys.stdout = self.saida
@@ -1004,19 +1065,20 @@ class Dependencias(unittest.TestCase):
         self.assertEqual(self.rodados, [])
 
     def test_sim_instala_tudo(self):
+        instalar.gravar(instalar.CLAUDE_JSON, json.dumps({"mcpServers": {"playwright": {}}}))
         instalar.instalar_dependencias({"ferramentas": ["claude", "copilot"], "sim": True}, True)
         self.assertEqual(self.rodados, [["pm", "install", "claude"], ["pm", "install", "copilot"]])
 
     def test_node_so_quando_o_playwright_falta(self):
         m = {"ferramentas": ["claude"]}
-        self.assertEqual([d[0] for d in instalar.dependencias(m)], ["claude"])
+        self.assertEqual([d[0] for d in instalar.dependencias(m)], ["claude", "node"])
         instalar.gravar(instalar.CLAUDE_JSON, json.dumps({"mcpServers": {}}))
         self.assertEqual([d[0] for d in instalar.dependencias(m)], ["claude", "node"])
         instalar.gravar(instalar.CLAUDE_JSON, json.dumps({"mcpServers": {"playwright": {}}}))
         self.assertEqual([d[0] for d in instalar.dependencias(m)], ["claude"])
 
     def test_sem_gerenciador_so_avisa(self):
-        plataforma.instalacao = lambda nome: ("brew install --cask claude-code", None)
+        plataforma.instalacao = lambda nome, sim=False: ("brew install --cask claude-code", None)
         self.assertFalse(instalar.instalar_dependencias({"ferramentas": ["claude"]}, True))
         self.assertEqual(self.rodados, [])
         self.assertIn("Homebrew: ", self.saida.getvalue())
@@ -1051,21 +1113,27 @@ class Dependencias(unittest.TestCase):
         self.assertEqual(self.rodados, [])
         self.assertIn("MCP context7 ausente", self.saida.getvalue())
 
-    @unittest.skipIf(sys.version_info < (3, 10), "MarkItDown exige Python 3.10")
-    def test_markitdown_instala_com_versao_fixa(self):
-        versoes = [None, None, instalar.MARKITDOWN_MCP_VERSAO]
+    def test_markitdown_instala_em_venv_com_versao_fixa(self):
+        instalar.python310 = lambda: "/py/python3.12"
+        self.addCleanup(setattr, instalar, "python310", self.orig_py310)
+        versoes = [None, instalar.MARKITDOWN_MCP_VERSAO]
         instalar.markitdown_versao = lambda: versoes.pop(0)
         m = {"ferramentas": ["claude"], "sim": True}
         self.assertTrue(instalar.instalar_markitdown(m, False))
         self.assertEqual(self.rodados, [])
+        versoes.insert(0, None)
         instalar.instalar_markitdown(m, True)
-        self.assertEqual(self.rodados, [[instalar.python_exe(), "-m", "pip", "install",
+        venv_py = os.path.join(instalar.VENV_MARKITDOWN,
+                               *(("Scripts", "python.exe") if os.name == "nt" else ("bin", "python")))
+        self.assertEqual(self.rodados, [["/py/python3.12", "-m", "venv", instalar.VENV_MARKITDOWN],
+                                        [venv_py, "-m", "pip", "install",
                                          "--disable-pip-version-check"]
                                         + instalar.MARKITDOWN_PACOTES])
         self.assertIn("ok     MarkItDown", self.saida.getvalue())
 
-    @unittest.skipIf(sys.version_info < (3, 10), "MarkItDown exige Python 3.10")
     def test_markitdown_que_nao_instala_mostra_o_comando(self):
+        instalar.python310 = lambda: "/py/python3.12"
+        self.addCleanup(setattr, instalar, "python310", self.orig_py310)
         instalar.instalar_pacote = lambda cmd: False
         instalar.instalar_markitdown({"ferramentas": [], "sim": True}, True)
         self.assertIn("a instalacao do MarkItDown falhou", self.saida.getvalue())
@@ -1514,42 +1582,6 @@ class StopClaude(unittest.TestCase):
     def test_caminho_do_git_bash_e_reconhecido(self):
         blob = json.dumps({"command": 'cd "/d/Notas/cofre" && cat >> "02 - DECISOES/x.md"'})
         self.assertTrue(stop.is_vault_action(blob, "d:/notas/cofre"))
-
-    def test_registro_por_shell_conta_pelo_commit_do_cofre(self):
-        tmp = tempfile.mkdtemp()
-        try:
-            h = os.path.join(tmp, "h")
-            shutil.copytree(HOOKS, h, ignore=shutil.ignore_patterns("__pycache__", "state"))
-            cofre = os.path.join(tmp, "cofre")
-            os.makedirs(cofre)
-            git = ["git", "-C", cofre, "-c", "user.name=t", "-c", "user.email=t@t"]
-            subprocess.run(git + ["init", "-q"], check=True)
-            with io.open(os.path.join(cofre, "a.md"), "w", encoding="utf-8") as f:
-                f.write(u"a\n")
-            subprocess.run(git + ["add", "-A"], check=True)
-            subprocess.run(git + ["commit", "-qm", "i"], check=True)
-            with io.open(os.path.join(h, "config.json"), "w", encoding="utf-8") as f:
-                json.dump({"vault": cofre, "clientes": {}, "sincronizar_agents": False}, f)
-            trans = os.path.join(tmp, "t.jsonl")
-            with io.open(trans, "w", encoding="utf-8") as f:
-                for i in range(3):
-                    f.write(json.dumps({"message": {"content": [{"type": "tool_use",
-                            "name": "Edit", "input": {"file_path": "D:/proj/x%d.py" % i}}]}}) + "\n")
-
-            def stop_(sid):
-                entrada = json.dumps({"session_id": sid, "transcript_path": trans,
-                                      "stop_hook_active": False}).encode("utf-8")
-                out = subprocess.run([sys.executable, os.path.join(h, "stop.py")], input=entrada,
-                                     capture_output=True).stdout.decode("utf-8")
-                return json.loads(out) if out.strip() else {}
-
-            self.assertEqual(stop_("s1").get("decision"), "block", "trabalho sem registro")
-            with io.open(os.path.join(cofre, "nota.md"), "w", encoding="utf-8") as f:
-                f.write(u"registro por shell\n")
-            self.assertEqual(stop_("s2"), {}, "cofre mudou no turno")
-            self.assertEqual(stop_("s2"), {}, "o mesmo trabalho nao volta a ser cobrado")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_caminho_fora_do_cofre_nao_conta(self):
         blob = json.dumps({"file_path": "D:\\Dev\\projeto\\app.py"})
@@ -2010,6 +2042,19 @@ class Curadoria(unittest.TestCase):
                   arquitetura="api-spa")
         fm.update(extra)
         self.nota(u"01 - PADRÕES", nome, u"texto", **fm)
+
+    def test_pasta_de_categoria_fora_do_padrao_e_apontada(self):
+        for pasta in (u"01 - PADRÕES", u"01 - PADROES", u"_SISTEMA", u".obsidian", u".git",
+                      u".trash", u".outra", u"02 - DECISÕES", u"03 - PREFERÊNCIAS",
+                      u"04 - PROJETOS", u"05 - STACK", u"06 - APRENDIZADOS"):
+            os.makedirs(os.path.join(self.cofre, pasta), exist_ok=True)
+        with io.open(os.path.join(self.cofre, u"solto.md"), "w", encoding="utf-8") as f:
+            f.write(u"x")
+        achados = self.curar()
+        self.assertEqual(achados["pastas_fora"], [u"01 - PADROES"])
+        texto = self.c.relatorio(achados)
+        self.assertIn(u"## Pasta fora das categorias (1)", texto)
+        self.assertIn(u"01 - PADROES", texto)
 
     def test_versao_exata_diferente_do_repo_e_defasada(self):
         self.padrao(u"Exata velha", u'"net8.0 / Angular 21"')

@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sc_common import load_config, read_stdin_json, emit, nothing, STATE_DIR, desligada  # noqa: E402
@@ -63,8 +64,8 @@ FRONTMATTER OBRIGATORIO em toda nota nova:
   cliente_final: [nome]                  <- opcional, ver abaixo
   projetos: [nome-do-repo]
   stack: [dotnet, angular, ...]          <- em PADROES e STACK
-  versao: ">=8.0" | "15.x" | ""          <- OBRIGATORIO em PADROES e STACK
-  arquitetura: api-spa | mvc-monolito | ""   <- OBRIGATORIO em PADROES e STACK
+  versao: ">=8.0" | "15.x" | "n/a"        <- OBRIGATORIO em PADROES e STACK
+  arquitetura: api-spa | mvc-monolito | n/a  <- OBRIGATORIO em PADROES e STACK
 Padrao tecnico SEM `versao` e `arquitetura` nao entra no cofre.
 
 ESCOPO — como escolher:
@@ -183,10 +184,21 @@ def salva_cache(c):
     try:
         if not os.path.isdir(STATE_DIR):
             os.makedirs(STATE_DIR)
-        with io.open(CACHE, "w", encoding="utf-8") as f:
-            f.write(json.dumps(c, ensure_ascii=False))
+        _grava_atomico(CACHE, json.dumps(c, ensure_ascii=False))
     except Exception:
         pass
+
+
+def _grava_atomico(destino, texto):
+    """Temp na mesma pasta + os.replace: leitor concorrente nunca ve arquivo pela metade."""
+    tmp = "%s.%d.tmp" % (destino, os.getpid())
+    try:
+        with io.open(tmp, "w", encoding="utf-8") as f:
+            f.write(texto)
+        os.replace(tmp, destino)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def mapa_notas(vault):
@@ -395,6 +407,57 @@ def aviso_email(cwd, cfg, cliente):
                                  py=sys.executable.replace("\\", "/"), script=_script_mapear())
 
 
+RELATORIO_CURADORIA = re.compile(r"^curadoria-(\d{4}-\d{2}-\d{2})\.md$")
+TITULO_COM_CONTAGEM = re.compile(r"^## .*\((\d+)\)\s*$", re.M)
+DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def aviso_curadoria(state_dir):
+    """Uma linha sobre o relatorio da curadoria mensal mais novo que o ja avisado, ou "".
+    So le state/curadoria-visto.txt; quem grava e marcar_curadoria_vista."""
+    try:
+        datas = sorted(m.group(1) for m in map(RELATORIO_CURADORIA.match, os.listdir(state_dir))
+                       if m)
+    except OSError:
+        return u""
+    if not datas:
+        return u""
+    marca = os.path.join(state_dir, "curadoria-visto.txt")
+    try:
+        with io.open(marca, encoding="utf-8") as f:
+            visto = f.read().strip()
+    except (IOError, OSError):
+        visto = u""
+    data = datas[-1]
+    if DATA_ISO.match(visto) and data <= visto:
+        return u""
+    caminho = os.path.join(state_dir, "curadoria-%s.md" % data)
+    try:
+        with io.open(caminho, encoding="utf-8", errors="replace") as f:
+            avisos = sum(int(n) for n in TITULO_COM_CONTAGEM.findall(f.read()))
+    except (IOError, OSError):
+        return u""
+    return u"curadoria de %s: %d avisos, em %s" % (data, avisos, caminho.replace("\\", "/"))
+
+
+AVISO_NO_TEXTO = re.compile(r"^curadoria de (\d{4}-\d{2}-\d{2}): ", re.M)
+
+
+def marcar_curadoria_vista(texto, state_dir=None):
+    """Marca como visto o relatorio citado no texto. Fica fora de contexto() porque as
+    partes do SessionStart rodam em paralelo: se cada uma marcasse, uma parte calculada
+    depois perderia a linha e o aviso sumiria ja marcado."""
+    m = AVISO_NO_TEXTO.search(texto or u"")
+    if not m:
+        return
+    try:
+        with io.open(os.path.join(state_dir or STATE_DIR, "curadoria-visto.txt"), "w",
+                     encoding="utf-8") as f:
+            f.write(m.group(1) + u"\n")
+    except (IOError, OSError):
+        pass
+
+
 # ---------------------------------------------------------------- montagem
 
 LINHA_NOTA = re.compile(r"^-\s*\[\[([^\]|#]+)")
@@ -510,6 +573,95 @@ def clientes_finais_desconhecidos(notas, cfg, mapa):
     return errados
 
 
+# O Claude Code corta cada additionalContext em 10.000 caracteres e, acima disso, entrega
+# ao modelo so um preview de 2.000. O teto vale por hook, entao o instalador registra
+# PARTES entradas deste script, cada uma com --parte k, e cada uma devolve um pedaco.
+PARTES = 4
+TAMANHO_PARTE = 9500
+CABECALHO_PARTE = u"[segundo-cerebro: parte %d de %d]\n"
+
+
+# O dividir quebra em fim de linha, e cada uma das PARTES-1 fronteiras perde ate uma linha
+# (rotulo + resumo cortado em max_chars_linha cabe em ~200 caracteres).
+MARGEM_QUEBRA = 200 * (PARTES - 1)
+
+
+def orcamento_indices(cfg):
+    """Caracteres para os indices na saida inteira. O padrao enche as PARTES partes menos a
+    margem de quebra de linha do dividir; 24000 gravado pelo instalador antigo conta como padrao."""
+    explicito = cfg.get("max_chars_indices")
+    if explicito and int(explicito) != 24000:
+        return int(explicito)
+    cabecalho = len(CABECALHO_PARTE % (PARTES, PARTES)) + 1
+    return PARTES * (TAMANHO_PARTE - cabecalho) - MARGEM_QUEBRA
+
+
+def _completa(nome):
+    chave = _sem_acento(nome)
+    return "MESTRE" in nome.upper() or "preferencias" in chave or "decisoes" in chave
+
+
+def _caber(cabecalho, linhas, titulos, cota):
+    """Texto da categoria dentro de `cota`, e o que perdeu: 0 nada, 1 resumos, 2 titulos."""
+    if len(cabecalho) + len(u"\n".join(linhas)) <= cota:
+        return cabecalho + u"\n".join(linhas), 0
+    base = len(cabecalho) + len(u"\n".join(titulos))
+    if base <= cota:
+        folga = cota - base
+        saida = []
+        for completa, titulo in zip(linhas, titulos):
+            extra = len(completa) - len(titulo)
+            if extra <= folga:
+                saida.append(completa)
+                folga -= extra
+            else:
+                saida.append(titulo)
+        return cabecalho + u"\n".join(saida), 1
+    nota = u"\n[... titulos omitidos — abra o indice ...]"
+    sobra = cota - len(cabecalho) - len(nota)
+    saida, gasto = [], 0
+    for titulo in titulos:
+        custo = len(titulo) + (1 if saida else 0)
+        if gasto + custo > sobra:
+            break
+        saida.append(titulo)
+        gasto += custo
+    if not saida:
+        return u"", 2
+    return cabecalho + u"\n".join(saida) + nota, 2
+
+
+def encaixar(categorias, orcamento):
+    """(texto, categorias reduzidas). Preferencias e decisoes entram inteiras; o resto do
+    orcamento e dividido igualmente entre as demais, e a sobra de uma pequena volta para a
+    divisao. Dentro da cota entram linhas completas na ordem do indice e, das que nao cabem,
+    so o titulo. Nunca corta no meio de uma linha."""
+    cabecalhos = [u"\n\n--- %s ---\n" % nome for nome, _, _ in categorias]
+    cotas = {}
+    pendentes = []
+    resto = orcamento
+    for i, (nome, linhas, _) in enumerate(categorias):
+        necessario = len(cabecalhos[i]) + len(u"\n".join(linhas))
+        if _completa(nome):
+            cotas[i] = necessario
+            resto -= necessario
+        else:
+            pendentes.append((necessario, i))
+    pendentes.sort()
+    for pos, (necessario, i) in enumerate(pendentes):
+        cota = max(0, resto) // (len(pendentes) - pos)
+        cotas[i] = min(necessario, cota)
+        resto -= cotas[i]
+
+    textos, reduzidas = [], []
+    for i, (nome, linhas, titulos) in enumerate(categorias):
+        texto, perda = _caber(cabecalhos[i], linhas, titulos, cotas[i])
+        textos.append(texto)
+        if perda:
+            reduzidas.append(nome + (u" (titulos omitidos)" if perda == 2 else u""))
+    return u"".join(textos), reduzidas
+
+
 def contexto(data):
     """Protocolo e indices filtrados para a sessao, ou None. Usado pelos hooks de todas
     as ferramentas; cada uma embrulha o texto no formato de saida dela."""
@@ -551,6 +703,9 @@ def contexto(data):
         email = aviso_email(cwd, cfg, cliente)
         if email:
             partes.append(email)
+    curadoria = aviso_curadoria(STATE_DIR)
+    if curadoria:
+        partes.append(u"\n" + curadoria + u"\n")
     partes.append(
         u"\n===== INDICES (filtrados para esta sessao) =====\n"
         u"Cada linha vem rotulada com a aplicabilidade da nota:\n"
@@ -561,11 +716,11 @@ def contexto(data):
         u"Mesmo dentro do cliente certo, confira `versao` e `arquitetura` da nota\n"
         u"contra o projeto atual antes de aplicar.\n")
 
-    budget = int(cfg.get("max_chars_indices", 24000))
     teto_roster = int(cfg.get("max_chars_roster", 4000))
     usado = sum(len(p) for p in partes)
     roster = []
-    truncados = []
+    categorias = []
+    longas = []
     indexadas = set()
 
     # Quem entra por ultimo e quem o teto corta. Preferencia e decisao sao as que
@@ -594,19 +749,22 @@ def contexto(data):
 
         # So as linhas de nota entram. Frontmatter, titulo, descricao e o bloco
         # "Formato de cada linha" sao instrucao para ESCREVER indice — inuteis aqui.
-        mantidas = []
+        mantidas, titulos, acima = [], [], 0
         for linha in corpo.splitlines():
             m = LINHA_NOTA.match(linha.strip())
             if not m:
                 continue
             titulo = m.group(1).strip()
             indexadas.add(titulo)
+            resto = re.sub(r"^-\s*", "", linha.strip())
+            if teto_linha and len(resto) > teto_linha:
+                acima += 1
             info = notas.get(titulo)
             if relevante(info, cliente, cwd, cliente_final):
-                resto = re.sub(r"^-\s*", "", linha.strip())
                 if teto_linha and len(resto) > teto_linha:
                     resto = resto[:teto_linha].rstrip() + u" [...abra a nota]"
                 mantidas.append(u"- %-14s %s" % (rotulo(info), resto))
+                titulos.append(u"- %s [[%s]]" % (rotulo(info), titulo))
             else:
                 dono = (info["clientes"] or ["?"])[0] if info else "?"
                 if info and info.get("clientes_finais"):
@@ -615,22 +773,13 @@ def contexto(data):
                     dono = "%s / outro projeto" % dono
                 roster.append((dono, titulo))
 
-        if not mantidas:
-            continue
+        categoria = nome[:-3]
+        if acima:
+            longas.append((categoria, acima))
+        if mantidas:
+            categorias.append((categoria, mantidas, titulos))
 
-        texto = u"\n".join(mantidas)
-        rotulo_cat = nome[:-3] if nome.lower().endswith(".md") else nome
-        cabecalho = u"\n\n--- %s ---\n" % rotulo_cat
-        espaco = budget - usado - len(cabecalho) - teto_roster
-        if espaco <= 200:
-            truncados.append(nome)
-            continue
-        if len(texto) > espaco:
-            texto = texto[:espaco] + u"\n[... truncado — abra o arquivo ...]"
-            truncados.append(nome)
-        partes.append(cabecalho + texto)
-        usado += len(cabecalho) + len(texto)
-
+    bloco_roster = u""
     if roster:
         linhas = [
             u"\n\n===== OUTROS CLIENTES — VITRINE, NAO FONTE =====\n"
@@ -647,10 +796,7 @@ def contexto(data):
         bloco = u"".join(linhas)
         if len(bloco) > teto_roster:
             bloco = bloco[:teto_roster] + u"\n  [... roster truncado ...]\n"
-        partes.append(bloco)
-
-    if truncados:
-        partes.append(u"\n\n[Aviso: indices truncados pelo teto: %s]" % u", ".join(truncados))
+        bloco_roster = bloco
 
     # --- verificacao de integridade: falha silenciosa e o pior tipo ---
     orfas = sorted(t for t in notas if t not in indexadas)
@@ -676,7 +822,8 @@ def contexto(data):
     proibidos = [t for t in fantasmas_reais if any(c in t for c in PROIBIDOS)]
     vazios = arquivos_sem_extensao_vazios(vault)
 
-    if pares or orfas_reais or fantasmas_reais or finais_errados or vazios:
+    bloco_integridade = u""
+    if pares or orfas_reais or fantasmas_reais or finais_errados or vazios or longas:
         aviso = [u"\n\n===== INTEGRIDADE DO COFRE — CORRIJA ANTES DE ENCERRAR =====\n"]
         if pares:
             aviso.append(
@@ -715,17 +862,30 @@ def contexto(data):
                 u"nota das sessoes certas). Corrija o `cliente_final` ou crie a pasta:\n")
             for t, nome in finais_errados:
                 aviso.append(u"  - [[%s]]: %s\n" % (t, nome))
-        partes.append(u"".join(aviso))
+        if longas:
+            aviso.append(
+                u"\nINDICES COM LINHA ACIMA DE %d chars (a leitura automatica corta o resumo; "
+                u"encurte a linha): %s\n" % (teto_linha, u", ".join(
+                    u"%s (%d)" % par for par in longas)))
+        bloco_integridade = u"".join(aviso)
+
+    # Integridade e aviso entram antes dos indices: o dividir corta o fim, e o que precisa de
+    # acao do agente nao pode ser o que sobra. Os indices encolhem primeiro.
+    def aviso_reduzidas(nomes):
+        return (u"\n\n[Aviso: indices reduzidos pelo teto (resumo omitido, titulo mantido): %s]"
+                % u", ".join(nomes))
+
+    pior_aviso = aviso_reduzidas([c[0] + u" (titulos omitidos)" for c in categorias])
+    indices, reduzidas = encaixar(
+        categorias, orcamento_indices(cfg) - usado - len(bloco_roster)
+        - len(bloco_integridade) - len(pior_aviso))
+    partes.append(indices)
+    partes.append(bloco_roster)
+    if reduzidas:
+        partes.append(aviso_reduzidas(reduzidas))
+    partes.append(bloco_integridade)
 
     return u"".join(partes)
-
-
-# O Claude Code corta cada additionalContext em 10.000 caracteres e, acima disso, entrega
-# ao modelo so um preview de 2.000. O teto vale por hook, entao o instalador registra
-# PARTES entradas deste script, cada uma com --parte k, e cada uma devolve um pedaco.
-PARTES = 4
-TAMANHO_PARTE = 9500
-CABECALHO_PARTE = u"[segundo-cerebro: parte %d de %d]\n"
 
 
 def dividir(texto, partes=PARTES, tamanho=TAMANHO_PARTE):
@@ -762,6 +922,63 @@ def _parte_pedida(argv):
     return None
 
 
+VALIDADE_SS = 60
+
+
+def _arquivo_ss(data):
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("session_id") or ""))
+    return os.path.join(STATE_DIR, "ss-%s.txt" % sid) if sid else None
+
+
+def _contexto_da_sessao(data):
+    """As partes rodam em processos paralelos; a primeira que calcula grava o texto e as
+    outras o reaproveitam enquanto tiver menos de VALIDADE_SS segundos."""
+    if desligada("segundo-cerebro"):
+        return contexto(data)
+    caminho = _arquivo_ss(data)
+    if caminho:
+        try:
+            if time.time() - os.path.getmtime(caminho) < VALIDADE_SS:
+                with io.open(caminho, encoding="utf-8") as f:
+                    texto = f.read()
+                if texto:
+                    return texto
+        except (IOError, OSError):
+            pass
+    texto = contexto(data)
+    if texto and caminho:
+        try:
+            if not os.path.isdir(STATE_DIR):
+                os.makedirs(STATE_DIR)
+            _grava_atomico(caminho, texto)
+        except (IOError, OSError):
+            return texto
+        marcar_curadoria_vista(texto)
+        _limpar_ss_velhos()
+    return texto
+
+
+IDADE_MAXIMA_SS = 86400
+
+
+def _limpar_ss_velhos():
+    """Sem isso o state so e podado no --aplicar; um ss-<sid>.txt por sessao se acumula."""
+    try:
+        nomes = os.listdir(STATE_DIR)
+    except OSError:
+        return
+    limite = time.time() - IDADE_MAXIMA_SS
+    for nome in nomes:
+        if not (nome.startswith("ss-") and nome.endswith(".txt")):
+            continue
+        p = os.path.join(STATE_DIR, nome)
+        try:
+            if os.path.getmtime(p) < limite:
+                os.remove(p)
+        except OSError:
+            pass
+
+
 def main():
     try:
         data = read_stdin_json()
@@ -771,7 +988,7 @@ def main():
     # atende o Cursor e o cursor_session_start.py, instalado no ~/.cursor/hooks.json.
     if "cursor_version" in data:
         nothing()
-    texto = contexto(data)
+    texto = _contexto_da_sessao(data)
     if texto is None:
         nothing()
     parte = _parte_pedida(sys.argv[1:])

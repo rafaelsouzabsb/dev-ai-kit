@@ -6,6 +6,8 @@
 # Uso:  powershell -ExecutionPolicy Bypass -File instalar-copilot.ps1            mostra o que muda
 #       powershell -ExecutionPolicy Bypass -File instalar-copilot.ps1 -Aplicar   grava, com backup
 #       -Cofre D:/pasta -Clientes nome1,nome2   com o segundo cerebro (sem hooks)
+#       -Pastas 'D:/a;D:/b|D:/c'                pastas de cada cliente, na ordem de -Clientes
+#                                               (clientes separados por |, pastas por ;)
 #       -SemCofre                               so as regras, em ~/.claude/regras
 #       -Forcar                                 sobrescreve tambem o que foi editado na maquina
 #
@@ -15,6 +17,7 @@ param(
     [switch] $Aplicar,
     [string] $Cofre,
     [string[]] $Clientes,
+    [string] $Pastas,
     [switch] $SemCofre,
     [switch] $Forcar,
     [switch] $SemSuperpowers,
@@ -77,13 +80,25 @@ function Nomes([object] $obj) {
 
 # --------------------------------------------------------------- maquina
 
+function Mapa-Pastas($nomes, $texto) {
+    $mapa = [ordered]@{}
+    $grupos = @(([string] $texto) -split '\|')
+    for ($i = 0; $i -lt $nomes.Count; $i++) {
+        $g = if ($i -lt $grupos.Count) { $grupos[$i] } else { '' }
+        $mapa[$nomes[$i]] = @($g -split ';' | ForEach-Object { $_.Trim().Replace('\', '/') } |
+                               Where-Object { $_ })
+    }
+    return $mapa
+}
+
 function Ler-Maquina {
     $mq = $null
     if (Test-Path -LiteralPath $Maquina) { $mq = (Ler $Maquina) | ConvertFrom-Json }
     if ($SemCofre) { return @{ Sc = $false; Cofre = $null; Clientes = @(); Novo = $false } }
     if ($Cofre) {
         $nomes = @($Clientes | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
-        return @{ Sc = $true; Cofre = $Cofre.Replace('\', '/'); Clientes = $nomes; Novo = $true }
+        return @{ Sc = $true; Cofre = $Cofre.Replace('\', '/'); Clientes = $nomes; Novo = $true
+                  Pastas = (Mapa-Pastas $nomes $Pastas) }
     }
     if ($mq) {
         $sc = if ($mq.PSObject.Properties['segundo_cerebro']) { [bool] $mq.segundo_cerebro }
@@ -99,7 +114,17 @@ function Ler-Maquina {
     if (-not $c) { $c = 'D:/Dev/AI/segundo-cerebro' }
     $n = Read-Host 'Clientes desta maquina, separados por virgula'
     $nomes = @($n -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    return @{ Sc = $true; Cofre = $c.Replace('\', '/'); Clientes = $nomes; Novo = $true }
+    $partes = @()
+    foreach ($nome in $nomes) {
+        $p = ''
+        while (-not $p) {
+            $p = Read-Host "Pastas dos projetos de $nome (separe por ;)"
+            if ($null -eq $p) { throw "Sem resposta: informe -Pastas ou preencha o maquina.json." }
+        }
+        $partes += $p
+    }
+    return @{ Sc = $true; Cofre = $c.Replace('\', '/'); Clientes = $nomes; Novo = $true
+              Pastas = (Mapa-Pastas $nomes ($partes -join '|')) }
 }
 
 function Trocas($m) {
@@ -198,7 +223,7 @@ function Configs-Json {
         Definir $d 'mcpServers' (New-Object PSObject) $true
         if ($temNpx) {
             Definir $d.mcpServers 'playwright' ([pscustomobject]@{
-                command = 'npx'; args = @('@playwright/mcp@latest'); type = 'stdio'; tools = @('*') }) $true
+                command = 'npx'; args = @('@playwright/mcp@0.0.86'); type = 'stdio'; tools = @('*') }) $true
         }
         Definir $d.mcpServers 'context7' ([pscustomobject]@{
             url = 'https://mcp.context7.com/mcp'; type = 'http'; tools = @('*') }) $true
@@ -336,6 +361,7 @@ Write-Host $(if ($m.Sc) { "segundo cerebro: $($m.Cofre) (sem hooks; clientes: $(
              else { 'segundo cerebro: nao (so as regras, em ~/.claude/regras)' })
 
 $instalados = @{}
+$est = $null
 if (Test-Path -LiteralPath $Estado) {
     $est = (Ler $Estado) | ConvertFrom-Json
     foreach ($p in $est.instalados.PSObject.Properties) { $instalados[$p.Name] = $p.Value }
@@ -394,13 +420,17 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 }
 $ordenado = [ordered]@{}
 foreach ($k in ($instalados.Keys | Sort-Object)) { $ordenado[$k] = $instalados[$k] }
-Gravar $Estado ((([pscustomobject]@{ aplicado_em = (Get-Date -Format 'yyyy-MM-dd HH:mm'); commit = $commit
-                                       instalados = [pscustomobject]$ordenado; segundo_cerebro = $m.Sc } |
-                  ConvertTo-Json -Depth 5) -replace "`r`n", "`n") + "`n")
+$novoEstado = [pscustomobject]@{ aplicado_em = (Get-Date -Format 'yyyy-MM-dd HH:mm'); commit = $commit
+                                 instalados = [pscustomobject]$ordenado; segundo_cerebro = $m.Sc }
+# a escolha dos extras e do instalar.py; sem isto este script a apagaria
+if ($est -and $est.PSObject.Properties['extras']) {
+    $novoEstado | Add-Member -NotePropertyName extras -NotePropertyValue $est.extras
+}
+Gravar $Estado ((($novoEstado | ConvertTo-Json -Depth 10) -replace "`r`n", "`n") + "`n")
 # so grava o maquina.json que nao existe: o que ja esta la e escolha da maquina
 if ($m.Novo -and -not (Test-Path -LiteralPath $Maquina)) {
     $cl = [ordered]@{}
-    foreach ($n in $m.Clientes) { $cl[$n] = @() }
+    foreach ($n in $m.Clientes) { $cl[$n] = @(if ($m.Pastas -and $m.Pastas[$n]) { $m.Pastas[$n] }) }
     $mq = if ($m.Sc) { [pscustomobject]@{ segundo_cerebro = $true; cofre = $m.Cofre; clientes = [pscustomobject]$cl } }
           else { [pscustomobject]@{ segundo_cerebro = $false } }
     Gravar $Maquina ((($mq | ConvertTo-Json -Depth 5) -replace "`r`n", "`n") + "`n")

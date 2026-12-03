@@ -40,6 +40,8 @@ Quando um caso cair nas duas listas: se a alteração é mecânica e a regra cab
 
 Escolha o menor modelo que resolve e informe `model` quando a tarefa cair claramente em uma dessas faixas. Na dúvida, deixe o padrão do tipo de agente. Se o modelo escolhido não estiver disponível, use o próximo acima, na ordem da lista (haiku, sonnet, opus, fable); se nenhum servir, faça você mesmo e avise.
 
+Resultado fraco, seu ou do subagente, pede diagnóstico antes de repetir: faltou saber ou faltou tentar? Faltou saber (API errada, conceito confundido): suba o modelo. Faltou tentar (parou cedo, não conferiu, pulou caso): suba o esforço (`effort` do Agent) ou peça a verificação que faltou. Repetir com o mesmo modelo e o mesmo esforço repete o resultado.
+
 ### Briefing do subagente
 
 O subagente não herda nada da conversa. Todo prompt de Agent deve conter:

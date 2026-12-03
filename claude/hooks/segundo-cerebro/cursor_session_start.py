@@ -49,7 +49,9 @@ def regras():
 
 
 def texto_da_pasta(cwd):
-    return regras() + (session_start.contexto({"cwd": cwd}) or u"")
+    texto = session_start.contexto({"cwd": cwd}) or u""
+    session_start.marcar_curadoria_vista(texto)
+    return regras() + texto
 
 
 def gravar_contexto(cwd, texto):

@@ -9,7 +9,8 @@ Confere, sem modelo e sem rede:
     @angular/core do package.json do repositorio do projeto;
   - `versao`/`arquitetura` vazio ou com o texto do modelo em PADROES e STACK;
   - [[link]] sem nota de destino;
-  - nota sem linha em nenhum indice.
+  - nota sem linha em nenhum indice;
+  - pasta na raiz do cofre que nao e uma das categorias (acento trocado, por exemplo).
 
 Imprime o relatorio e o grava em state/curadoria-AAAA-MM-DD.md.
 """
@@ -26,6 +27,9 @@ from sc_common import STATE_DIR, load_config  # noqa: E402
 
 PASTA_INDICES = u"00 - ÍNDICES"
 PASTAS_FORA = {PASTA_INDICES, u"_SISTEMA", u".obsidian", u".git", u".trash"}
+# Copia das CATEGORIAS do instalador: este script roda sem ele.
+CATEGORIAS = {PASTA_INDICES, u"01 - PADRÕES", u"02 - DECISÕES", u"03 - PREFERÊNCIAS",
+              u"04 - PROJETOS", u"05 - STACK", u"06 - APRENDIZADOS"}
 PASTAS_COM_VERSAO = (u"01 - PADRÕES", u"05 - STACK")
 PASTA_PROJETOS = u"04 - PROJETOS"
 PASTAS_IGNORADAS_REPO = {"node_modules", ".git", "bin", "obj", "dist", "wwwroot", "lib",
@@ -248,9 +252,13 @@ def curar(cofre, clientes=None):
                        if a.endswith(".md")) if os.path.isdir(os.path.join(cofre, PASTA_INDICES)) else u""
     existentes = nomes_existentes(cofre)
     local = Localizador(cofre, clientes)
-    achados = {"defasadas": [], "campos": [], "links": [], "fora_indice": [],
+    achados = {"defasadas": [], "campos": [], "links": [], "fora_indice": [], "pastas_fora": [],
                "sem_repo": set(), "total": 0}
     repos = {}
+    achados["pastas_fora"] = sorted(
+        d for d in os.listdir(cofre)
+        if os.path.isdir(os.path.join(cofre, d)) and d not in CATEGORIAS
+        and d not in PASTAS_FORA and not d.startswith("."))
     for caminho in sorted(notas_do_cofre(cofre)):
         achados["total"] += 1
         nome = os.path.splitext(os.path.basename(caminho))[0]
@@ -324,6 +332,10 @@ def relatorio(achados, quando=None):
     secao(u"Nota fora dos índices", achados["fora_indice"],
           lambda i: u"- %s" % i,
           u"Sem linha no índice, a nota nunca é injetada.")
+    secao(u"Pasta fora das categorias", achados["pastas_fora"],
+          lambda i: u"- `%s`" % i,
+          u"Nota nessa pasta não é indexada nem injetada. Costuma ser variação de acento de "
+          u"uma categoria (`01 - PADROES` ao lado de `01 - PADRÕES`).")
     if achados["sem_repo"]:
         linhas.append(u"_Projetos sem pasta localizada (versão não conferida): %s._"
                       % u", ".join(sorted(achados["sem_repo"])))

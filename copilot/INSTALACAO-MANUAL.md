@@ -18,6 +18,11 @@ política bloqueia (ver a análise).
 
 ## Parte 1. Análise prévia
 
+> **Sem como copiar deste documento para a máquina?** Todos os comandos dos testes, do
+> Passo 5a, do bloco do Playwright e do Superpowers estão no `comandos-copilot.txt` da raiz
+> do repositório, uma linha por comando: abra no Bloco de Notas, copie uma linha e cole no
+> PowerShell. Lá o Passo 5a lê o proxy sozinho, sem digitar o endereço.
+
 ### Por que o script falhou e o que isso não bloqueia
 
 A `ExecutionPolicy` (e o AppLocker, quando há) barram **arquivos de script**: `.ps1`,
@@ -40,7 +45,8 @@ Então quase todo o kit entra. O que fica de fora é o que **executa** algo.
 | `/demanda` | skill de triagem de tamanho da demanda | só arquivo | **Sim** |
 | Agente `qa` | valida a entrega no navegador | Playwright MCP, que precisa de Node (`npx`) | **Só com Node.** Sem ele, não instale o agente: ele não teria navegador |
 | Playwright MCP | navegador para o agente | Node (`npx`) e a política de MCP da organização | **Teste 3 e 6** |
-| Context7 MCP | documentação de biblioteca pela internet | acesso a `mcp.context7.com` e a política de MCP | **Teste 5 e 6.** Envia as perguntas para um serviço externo: confira se a política do cliente permite |
+| Context7 MCP | documentação de biblioteca pela internet | acesso a `mcp.context7.com` e a política de MCP | **Teste 5 e 6.** Envia as perguntas para um serviço externo: confira se a política do cliente permite. Com 403 pelo proxy, fica de fora |
+| Proxy corporativo | a saída para a internet passa por um proxy da empresa (Zscaler, por exemplo) | configuração do Windows, que o `npm` e o Node não leem sozinhos | **Testes 5 e 7.** Com proxy ou certificado da empresa, o Passo 5a aponta o `npm` e o Playwright para ele e para o certificado da empresa |
 | MarkItDown MCP | converte documento em Markdown | Python | **Não** |
 | Commit sem atribuição | `includeCoAuthoredBy: false` e `git.addAICoAuthor: off` | só configuração | **Sim** |
 | Superpowers | skills de processo | CLI do Copilot (`copilot plugin install`) | **Só com a CLI.** O `copilot` que o VS Code põe no PATH é um atalho e não serve |
@@ -80,12 +86,26 @@ Get-Command node, npx, git, copilot -All -ErrorAction SilentlyContinue | Select-
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.copilot\instructions"
 ```
 
-**Teste 5.** Acesso ao Context7. `TcpTestSucceeded : True` indica que a rede deixa
-passar; proxy corporativo pode ainda barrar depois.
+**Teste 5.** Rede e proxy. Abra o `testar-rede-proxy.txt` do clone no Bloco de Notas,
+copie a linha inteira e cole no terminal. Ele testa cada endereço pelo proxy do Windows,
+com a sua credencial, e grava o resultado em `rede-proxy.txt`. Leia assim:
 
-```powershell
-Test-NetConnection mcp.context7.com -Port 443
-```
+- coluna do meio `proxy <endereço>:<porta>`: a máquina sai por proxy. Anote o endereço e a
+  porta: é o PROXY do Passo 5a. `direto` em tudo: PROXY = nenhum;
+- `registry.npmjs.org` com `ok`: o `npm` alcança os pacotes (Playwright);
+- `mcp.context7.com` com `BLOQUEADO PELO PROXY?`: abra o endereço no navegador. Se aparecer
+  a página de bloqueio da empresa, ela barra o Context7 de propósito: Context7 liberado =
+  não. Não tente contornar;
+- `PROXY PEDE AUTENTICACAO (407)`: o proxy não aceitou a credencial do Windows. Não ponha
+  usuário e senha na URL do proxy (ficariam em texto puro no `.npmrc`): fale com a TI;
+- `api.githubcopilot.com` com `ok`: o Copilot funciona por essa rede.
+
+Mesmo com `direto` em tudo, um 403 ou um erro de certificado ainda pode ser inspeção da
+empresa (o Zscaler também funciona sem proxy configurado, pelo próprio agente instalado no
+Windows): faça o Teste 7.
+
+O `Test-NetConnection` e o `curl.exe` não servem aqui: eles ignoram o proxy do Windows e
+acusam bloqueio em tudo, mesmo quando o navegador abre os sites.
 
 **Teste 6.** Política do Copilot na organização, pelo VS Code:
 
@@ -96,11 +116,27 @@ Test-NetConnection mcp.context7.com -Port 443
 3. Em **Settings**, procure `chat.mcp` e `chat.agent`. Configuração com o aviso
    "managed by your organization" não pode ser mudada por você.
 
+**Teste 7.** Só com `npx`: o certificado raiz da empresa. Rede que inspeciona HTTPS apresenta
+um certificado próprio, que o Windows conhece e o Node não. O comando lista os certificados
+raiz menos comuns da máquina; anote um trecho único do `Subject` do que tem o nome do proxy
+(por exemplo, `Zscaler Root CA`). Sem nenhum da empresa: CERTIFICADO = nenhum.
+
+```powershell
+Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root | Where-Object { $_.Subject -notmatch "Microsoft|DigiCert|GlobalSign|Sectigo|USERTrust|Comodo|AAA Certificate|ISRG|Baltimore|VeriSign|Entrust|Go ?Daddy|Starfield|Amazon|thawte|QuoVadis|Certum|IdenTrust" } | Format-List Subject, NotAfter, Thumbprint
+```
+
+**Por que `.cmd` nos comandos do Node.** No PowerShell, `npm` e `npx` digitados chamam o
+`npm.ps1` e o `npx.ps1` da pasta do Node, que são scripts sem assinatura: a política os
+bloqueia. Digitando `npm.cmd` e `npx.cmd`, roda a versão `.cmd`, que não passa pela
+política de scripts. Se o Teste 1 deu `ConstrainedLanguage` (AppLocker), nem o `.cmd` pode
+rodar: aí o Playwright e o `qa` ficam de fora.
+
 ### Resultado esperado mais provável
 
 Com Python e scripts bloqueados, o normal é sobrar: regras, cofre com `_SISTEMA`,
 `/demanda`, commit sem atribuição e, se houver Node e MCP liberado, Playwright, `qa` e
-Context7. Ficam de fora: hooks, MarkItDown e, sem a CLI, o Superpowers.
+Context7. Ficam de fora: hooks, MarkItDown e, sem a CLI, o Superpowers. Atrás de proxy
+que bloqueia a categoria de IA, o Context7 também sai, e o Playwright precisa do Passo 5a.
 
 ---
 
@@ -129,6 +165,8 @@ Siga a "Parte 3" do arquivo copilot/INSTALACAO-MANUAL.md do workspace.
 COFRE = <D:/segundo-cerebro>
 CLIENTES = <nome-do-cliente>
 Resultado dos testes da Parte 1: npx <sim|não>, git <sim|não>, CLI do copilot <sim|não>, MCP liberado <sim|não>, Context7 liberado <sim|não>.
+PROXY = <endereço:porta, ou "nenhum">
+CERTIFICADO = <trecho único do Subject, ex.: Zscaler Root CA, ou "nenhum">
 Não rode script (.ps1, .py). Crie e edite os arquivos com as suas ferramentas de edição.
 ```
 
@@ -262,18 +300,63 @@ nesta máquina.
 `copilot/agents/qa.agent.md` para `~/.copilot/agents/qa.agent.md`, sem alteração.
 Senão, pule e avise que o `qa` precisa do Playwright.
 
+**Passo 5a. Proxy e certificado para o Node.** Só se `npx` = sim e PROXY ou CERTIFICADO
+não for "nenhum". O `npm` e o Node não usam o proxy nem os certificados do Windows; sem este
+passo, o `npx` do Playwright não baixa nada. **Nunca** use `npm config set strict-ssl false`
+nem `NODE_TLS_REJECT_UNAUTHORIZED=0`: isso desliga a conferência de certificado de todo
+download e não é a correção. Nos comandos, use `npm.cmd`, não `npm` (ver "Por que `.cmd`"
+na Parte 1).
+
+1. Só se PROXY não for "nenhum". Peça ao usuário para digitar, um por vez, trocando
+   `<PROXY>`: `npm.cmd config set proxy http://<PROXY>` e
+   `npm.cmd config set https-proxy http://<PROXY>`. O endereço leva `http://` mesmo para
+   HTTPS: é o protocolo de conversa com o proxy. Nunca ponha usuário e senha na URL.
+2. Só se CERTIFICADO não for "nenhum". Peça ao usuário para digitar este comando, trocando
+   `<CERTIFICADO>` pelo trecho anotado no Teste 7. Ele grava em
+   `%USERPROFILE%\.copilot\ca-empresa.pem`, no formato que o Node lê, todos os
+   certificados raiz com esse nome (um vencido ao lado do atual não atrapalha):
+
+   ```powershell
+   $c = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root | Where-Object Subject -like "*<CERTIFICADO>*"); if ($c.Count -eq 0) { "Nenhum certificado com esse nome: confira o Teste 7" } else { $c | ForEach-Object { "-----BEGIN CERTIFICATE-----`r`n" + [Convert]::ToBase64String($_.RawData, "InsertLineBreaks") + "`r`n-----END CERTIFICATE-----" } | Out-File "$env:USERPROFILE\.copilot\ca-empresa.pem" -Encoding ascii; "Gravados: " + $c.Count }
+   ```
+
+   Depois, um por vez:
+   - `setx NODE_EXTRA_CA_CERTS "$env:USERPROFILE\.copilot\ca-empresa.pem"`, que faz o Node
+     **somar** esse certificado aos que ele já conhece, nos programas abertos daqui em
+     diante;
+   - `$env:NODE_EXTRA_CA_CERTS = "$env:USERPROFILE\.copilot\ca-empresa.pem"`, que vale já
+     para este terminal (o `setx` não muda o terminal aberto).
+
+   Não use `npm.cmd config set cafile`: ele **troca** a lista de certificados do `npm` pelo
+   arquivo, em vez de somar.
+3. Confira, no mesmo terminal, com `npm.cmd ping`: `npm notice PONG` quer dizer que o
+   `npm` alcança o registro. Erro `SELF_SIGNED_CERT_IN_CHAIN`,
+   `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` ou `UNABLE_TO_VERIFY_LEAF_SIGNATURE` é certificado
+   errado ou ausente: volte ao Teste 7. `ECONNREFUSED`, `ETIMEDOUT` ou `ECONNRESET` é
+   endereço de proxy errado: volte ao Teste 5.
+
+O VS Code só enxerga o `NODE_EXTRA_CA_CERTS` depois de fechado e aberto de novo. Não feche
+agora: o Passo 10 pede isso no fim, para não interromper este roteiro.
+
 **Passo 6. MCP.** Só se MCP liberado = sim. Mescle em `~/.copilot/mcp-config.json` (lido
 pela CLI do Copilot), criando o arquivo se faltar, dentro de `mcpServers`:
 
 - se `npx` = sim:
-  `"playwright": {"command": "npx", "args": ["@playwright/mcp@latest"], "type": "stdio", "tools": ["*"]}`
+  `"playwright": {"command": "npx", "args": ["@playwright/mcp@0.0.86"], "type": "stdio", "tools": ["*"]}`.
+  Com o Passo 5a feito, acrescente ao Playwright o ambiente do proxy e do certificado,
+  com o caminho por extenso e barras `/` (barra invertida quebra o JSON):
+  `"env": {"HTTPS_PROXY": "http://<PROXY>", "NODE_EXTRA_CA_CERTS": "C:/Users/<usuario>/.copilot/ca-empresa.pem"}`.
+  Sem proxy, tire o `HTTPS_PROXY`; sem certificado, o `NODE_EXTRA_CA_CERTS`. Esse ambiente
+  serve ao processo do Playwright. O navegador que ele abre, Chrome ou Edge, costuma seguir
+  o proxy e os certificados do Windows sozinho; se ele não abrir sites externos, acrescente
+  `"--proxy-server=http://<PROXY>"` aos `args`. Sites em `localhost` não passam pelo proxy.
 - se Context7 liberado = sim:
   `"context7": {"url": "https://mcp.context7.com/mcp", "type": "http", "tools": ["*"]}`
 
 Servidor que já existe com o mesmo nome fica como está. Para o VS Code, que guarda os
 servidores no próprio `mcp.json` do usuário, peça ao usuário para conferir em
-**Configure Tools** se aparecem; se não, ele adiciona pelo comando **MCP: Add Server**, com
-os mesmos valores.
+**Configure Tools** se aparecem; se não, ele abre **MCP: Open User Configuration** e cola
+os mesmos servidores, com o `env` (o **MCP: Add Server** não pergunta o ambiente).
 
 **Passo 7. Commit sem atribuição.**
 
@@ -287,7 +370,9 @@ os mesmos valores.
 ao usuário para digitar, um por vez:
 `copilot plugin marketplace add obra/superpowers#<versão>` e
 `copilot plugin install superpowers@superpowers-dev`, com `<versão>` igual ao
-`SUPERPOWERS_REF` do `instalar.py` do repositório. Sem a CLI, pule e avise.
+`SUPERPOWERS_REF` do `instalar.py` do repositório. Se a CLI veio pelo `npm` e o
+`copilot` esbarrar na política de scripts, troque por `copilot.cmd` (ver "Por que `.cmd`"
+na Parte 1). Sem a CLI, pule e avise.
 
 **Passo 9. Registro da versão instalada.** Crie `~/.copilot/dev-ai-setup-manual.txt` com
 o commit do repositório (peça ao usuário o resultado de `git rev-parse --short HEAD` no
@@ -299,7 +384,9 @@ clone), a data e o que foi pulado. É a base para a próxima atualização.
 - o que ficou de fora e por quê (os hooks sempre; o resto conforme os testes);
 - a busca por `{{` nos arquivos gravados, que deve voltar vazia.
 
-Depois, peça ao usuário para recarregar o VS Code (**Developer: Reload Window**).
+Depois, peça ao usuário para fechar todas as janelas do VS Code e abrir de novo. O
+**Developer: Reload Window** não basta: ele não relê as variáveis de ambiente, e o
+`NODE_EXTRA_CA_CERTS` do Passo 5a só vale num VS Code aberto depois do `setx`.
 
 ---
 
@@ -321,8 +408,8 @@ pelo Explorer e pelo VS Code:
 3. **Instruções do VS Code.** Crie `%USERPROFILE%\.copilot\instructions\dev-ai-setup.instructions.md`
    com as três linhas de cabeçalho do Passo 3 e, abaixo, o conteúdo do
    `copilot-instructions.md` já com os marcadores trocados.
-4. **Esqueleto do cofre, JSON e o resto:** os Passos 2, 6, 7 e 9 da Parte 3, criando os
-   arquivos pelo VS Code.
+4. **Esqueleto do cofre, JSON e o resto:** os Passos 2, 5a (com proxy), 6, 7 e 9 da
+   Parte 3, criando os arquivos pelo VS Code e digitando os comandos no terminal.
 
 ---
 

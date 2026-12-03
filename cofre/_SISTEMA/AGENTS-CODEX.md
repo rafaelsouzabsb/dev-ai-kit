@@ -29,14 +29,16 @@ _SISTEMA/            PROTOCOLO.md e TEMPLATES/
 > Claude Code. Sem esse bloco no contexto, **este arquivo é a única garantia**.
 > Trate as regras abaixo como parte fixa de toda tarefa.
 >
-> - **Primeira ação de qualquer tarefa nova:** listar e ler `00 - ÍNDICES/`.
+> - **Primeira ação de qualquer tarefa nova:** listar e ler `00 - ÍNDICES/`,
+>   só se o bloco `<segundo-cerebro>` não estiver no contexto.
 > - **Última ação de qualquer entrega:** criar/atualizar as notas e os índices.
 
 ---
 
 ## 1. ANTES de qualquer tarefa — leitura
 
-1. Ler **apenas** os arquivos de `00 - ÍNDICES/`. **Nunca** o cofre inteiro.
+1. Ler **apenas** os arquivos de `00 - ÍNDICES/`,
+   só se o bloco `<segundo-cerebro>` não estiver no contexto (com ele, os índices já vêm injetados). **Nunca** o cofre inteiro.
 2. Procurar temas, decisões, padrões, preferências e stacks relacionados à tarefa,
    **dentro deste cliente/projeto**.
 3. 🔴 **Isolamento entre projetos — regra dura.** Nota de outro cliente ou de outro

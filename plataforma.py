@@ -86,15 +86,22 @@ def obsidian_aberto(sistema=None):
         return False
 
 
-def instalador_obsidian(sistema=None):
+def instalador_obsidian(sistema=None, sim=False):
     """(rotulo, comando) para instalar o Obsidian, ou (rotulo, None) quando e manual."""
     sistema = sistema or atual()
     if sistema == WINDOWS and shutil.which("winget"):
         return "winget", [shutil.which("winget"), "install", "-e", "--id", "Obsidian.Obsidian",
-                          "--source", "winget"]
+                          "--source", "winget"] + flags_sem_pergunta("winget", sim)
     if sistema == MAC and shutil.which("brew"):
         return "brew", [shutil.which("brew"), "install", "--cask", "obsidian"]
     return "baixe em https://obsidian.md", None
+
+
+def flags_sem_pergunta(gerenciador, sim):
+    """Com --sim o winget nao pode parar pedindo o aceite dos termos."""
+    if sim and gerenciador == "winget":
+        return ["--accept-source-agreements", "--accept-package-agreements"]
+    return []
 
 
 def _winget(pacote):
@@ -120,7 +127,7 @@ HOMEBREW = ('/bin/bash -c "$(curl -fsSL '
             'https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"')
 
 
-def instalacao(nome, sistema=None, achar=shutil.which):
+def instalacao(nome, sistema=None, achar=shutil.which, sim=False):
     """(comando para mostrar, argv para rodar) que instala a dependencia.
 
     argv e None quando o gerenciador nao esta instalado; os dois sao None quando nao ha
@@ -128,11 +135,13 @@ def instalacao(nome, sistema=None, achar=shutil.which):
     """
     opcoes = PACOTES[nome].get(sistema or atual(), [])
     for gerenciador, args in opcoes:
+        args = args + flags_sem_pergunta(gerenciador, sim)
         exe = achar(gerenciador)
         if exe:
             return " ".join([gerenciador] + args), [exe] + args
     if opcoes:
         gerenciador, args = opcoes[0]
+        args = args + flags_sem_pergunta(gerenciador, sim)
         return " ".join([gerenciador] + args), None
     return None, None
 
@@ -211,3 +220,107 @@ def texto_lancador(python, sistema=None):
             'SCRIPT="$(dirname "$0")/$1"\n'
             'shift\n'
             'exec "$PY" "$SCRIPT" "$@"\n' % python)
+
+
+MARCA_CRON = "# dev-ai-setup:"
+
+
+def _id_agendador(nome, sistema):
+    """Nome da tarefa no agendador de cada sistema."""
+    if sistema == WINDOWS:
+        return "dev-ai-setup-" + nome
+    if sistema == MAC:
+        return "dev-ai-setup." + nome
+    return MARCA_CRON + nome
+
+
+def pasta_launchagents(home=None):
+    return os.path.join(home or os.path.expanduser("~"), "Library", "LaunchAgents")
+
+
+def _plist(label, argv, dia, hora):
+    from xml.sax.saxutils import escape
+    h, _, mi = hora.partition(":")
+    args = "".join("    <string>%s</string>\n" % escape(a) for a in argv)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0">\n<dict>\n'
+            '  <key>Label</key>\n  <string>%s</string>\n'
+            '  <key>ProgramArguments</key>\n  <array>\n%s  </array>\n'
+            '  <key>StartCalendarInterval</key>\n  <dict>\n'
+            '    <key>Day</key>\n    <integer>%d</integer>\n'
+            '    <key>Hour</key>\n    <integer>%d</integer>\n'
+            '    <key>Minute</key>\n    <integer>%d</integer>\n'
+            '  </dict>\n</dict>\n</plist>\n' % (label, args, dia, int(h), int(mi or 0)))
+
+
+def agendar_mensal(nome, argv, dia, hora, sistema=None, agentes=None):
+    """O que cria a tarefa mensal `nome` que roda `argv` no dia e hora dados.
+
+    Windows: lista de argv (schtasks). macOS: {"arquivo", "texto", "comandos"} do plist em
+    LaunchAgents. Linux: {"linha", "marca"} para o crontab (o chamador cuida de acrescentar
+    uma vez so)."""
+    sistema = sistema or atual()
+    ident = _id_agendador(nome, sistema)
+    if sistema == WINDOWS:
+        comando = " ".join(['"%s"' % argv[0]] + list(argv[1:]))
+        return [["schtasks", "/Create", "/SC", "MONTHLY", "/D", str(dia), "/ST", hora,
+                 "/TN", ident, "/TR", comando, "/F"]]
+    if sistema == MAC:
+        arquivo = os.path.join(agentes or pasta_launchagents(), ident + ".plist")
+        return {"arquivo": arquivo, "texto": _plist(ident, argv, dia, hora),
+                "comandos": [["launchctl", "load", "-w", arquivo]]}
+    import shlex
+    h, _, mi = hora.partition(":")
+    linha = "%d %d %d * * %s %s%s" % (int(mi or 0), int(h), dia,
+                                      " ".join(shlex.quote(a) for a in argv), MARCA_CRON, nome)
+    return {"linha": linha, "marca": ident}
+
+
+def desagendar(nome, sistema=None, agentes=None):
+    """O que desfaz `agendar_mensal`: lista de argv (Windows), {"arquivo", "comandos"} (macOS)
+    ou {"marca"}, a marca das linhas a tirar do crontab (Linux)."""
+    sistema = sistema or atual()
+    ident = _id_agendador(nome, sistema)
+    if sistema == WINDOWS:
+        return [["schtasks", "/Delete", "/TN", ident, "/F"]]
+    if sistema == MAC:
+        arquivo = os.path.join(agentes or pasta_launchagents(), ident + ".plist")
+        return {"arquivo": arquivo, "comandos": [["launchctl", "unload", arquivo]]}
+    return {"marca": ident}
+
+
+def identificador(nome, sistema=None):
+    return _id_agendador(nome, sistema or atual())
+
+
+def consultar_agendada(nome, sistema=None):
+    """Comando so de leitura que diz se a tarefa existe."""
+    sistema = sistema or atual()
+    if sistema == WINDOWS:
+        return ["schtasks", "/Query", "/TN", _id_agendador(nome, sistema)]
+    if sistema == MAC:
+        return ["launchctl", "list"]
+    return ["crontab", "-l"]
+
+
+def agendada(nome, retorno, saida, sistema=None):
+    """Le a resposta de `consultar_agendada`: True se a tarefa esta no agendador."""
+    sistema = sistema or atual()
+    if sistema == WINDOWS:
+        return retorno == 0
+    ident = _id_agendador(nome, sistema)
+    if sistema == MAC:
+        return retorno == 0 and ident in saida.split()
+    return retorno == 0 and any(l.rstrip().endswith(ident) for l in saida.splitlines())
+
+
+def crontab_com(texto, linha, marca):
+    """Crontab com a linha do kit, uma so: a que ja tinha a marca sai antes."""
+    return crontab_sem(texto, marca) + linha + "\n"
+
+
+def crontab_sem(texto, marca):
+    resto = [l for l in texto.splitlines() if not l.rstrip().endswith(marca)]
+    return "".join(l + "\n" for l in resto)

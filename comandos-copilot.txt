@@ -1,0 +1,88 @@
+COMANDOS DO ROTEIRO MANUAL DO COPILOT (copilot/INSTALACAO-MANUAL.md)
+
+Como usar: abra este arquivo no Bloco de Notas, copie UMA linha de comando por vez (a
+linha logo abaixo de cada titulo), cole no PowerShell com o botao direito e tecle Enter.
+Use um PowerShell aberto normalmente, SEM "Executar como administrador", dentro da pasta
+do repositorio (no Explorer, digite powershell na barra de endereco da pasta). Colar no
+terminal nao e rodar script: a politica de assinatura nao se aplica. Nao renomeie este
+arquivo para .ps1.
+
+=== PARTE 1. TESTES ===
+
+# Teste 1. Modo de linguagem (FullLanguage e o normal; ConstrainedLanguage = AppLocker)
+$ExecutionContext.SessionState.LanguageMode
+
+# Teste 2. Politica de script (MachinePolicy ou UserPolicy vem da empresa)
+Get-ExecutionPolicy -List
+
+# Teste 3. Programas disponiveis (node, npx, git, copilot)
+Get-Command node, npx, git, copilot -All -ErrorAction SilentlyContinue | Select-Object Name, Source
+
+# Teste 4. Escrita na pasta do usuario (deve criar a pasta sem erro)
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.copilot\instructions"
+
+# Teste 5. Rede e proxy: e a linha do arquivo testar-rede-proxy.txt (grava rede-proxy.txt)
+
+# Teste 6. E no VS Code, nao no terminal: veja o roteiro.
+
+# Teste 7. Certificado raiz da empresa (anote o nome, por exemplo Zscaler Root CA)
+Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root | Where-Object { $_.Subject -notmatch "Microsoft|DigiCert|GlobalSign|Sectigo|USERTrust|Comodo|AAA Certificate|ISRG|Baltimore|VeriSign|Entrust|Go ?Daddy|Starfield|Amazon|thawte|QuoVadis|Certum|IdenTrust" } | Format-List Subject, NotAfter, Thumbprint
+
+=== PASSO 5a. PROXY E CERTIFICADO PARA O NODE (so com npx e proxy ou certificado) ===
+Nunca use "npm config set strict-ssl false" nem NODE_TLS_REJECT_UNAUTHORIZED=0.
+
+# 5a.1 Aponta o npm para o proxy do Windows (le o endereco sozinho, nao precisa digitar)
+$x = [System.Net.WebRequest]::GetSystemWebProxy().GetProxy("https://registry.npmjs.org"); if ($x.Host -eq "registry.npmjs.org") { "Sem proxy: pule este passo" } else { npm.cmd config set proxy "http://$($x.Authority)"; npm.cmd config set https-proxy "http://$($x.Authority)"; "npm usando o proxy: " + (npm.cmd config get https-proxy) }
+
+# 5a.2 Grava o certificado da empresa para o Node. Se o Teste 7 mostrou outro nome,
+#      troque Zscaler, entre as aspas do inicio, antes de copiar.
+$nome = "Zscaler"; $f = "$env:USERPROFILE\.copilot\ca-empresa.pem"; $c = @(Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root | Where-Object Subject -like "*$nome*"); if ($c.Count -eq 0) { "Nenhum certificado com esse nome: confira o Teste 7" } else { New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null; $c | ForEach-Object { "-----BEGIN CERTIFICATE-----`r`n" + [Convert]::ToBase64String($_.RawData, "InsertLineBreaks") + "`r`n-----END CERTIFICATE-----" } | Out-File $f -Encoding ascii; setx NODE_EXTRA_CA_CERTS "$f" | Out-Null; $env:NODE_EXTRA_CA_CERTS = $f; "Gravados: " + $c.Count + " em " + $f }
+
+# 5a.3 Confere (esperado: npm notice PONG). Erro de certificado: volte ao 5a.2.
+#      ECONNREFUSED, ETIMEDOUT ou ECONNRESET: volte ao 5a.1.
+npm.cmd ping
+
+=== PASSO 6. BLOCO DO PLAYWRIGHT PARA O MCP ===
+
+# Mostra o servidor do Playwright ja com o proxy e o certificado desta maquina, pronto
+# para colar dentro de "mcpServers" (CLI: ~/.copilot/mcp-config.json) ou de "servers"
+# (VS Code: comando MCP: Open User Configuration).
+$x = [System.Net.WebRequest]::GetSystemWebProxy().GetProxy("https://registry.npmjs.org"); $v = [ordered]@{}; if ($x.Host -ne "registry.npmjs.org") { $v.HTTPS_PROXY = "http://" + $x.Authority }; $f = "$env:USERPROFILE\.copilot\ca-empresa.pem"; if (Test-Path $f) { $v.NODE_EXTRA_CA_CERTS = $f -replace '\\', '/' }; '"playwright": ' + ([ordered]@{ command = "npx"; args = @("@playwright/mcp@0.0.86"); type = "stdio"; tools = @("*"); env = $v } | ConvertTo-Json -Compress)
+
+=== PASSO 8. SUPERPOWERS (so com a CLI do Copilot) ===
+
+# Instala o Superpowers na versao do instalar.py (rode dentro da pasta do repositorio)
+$r = (Select-String -Path .\instalar.py -Pattern '^SUPERPOWERS_REF = "([^"]+)"').Matches[0].Groups[1].Value; $cp = Get-Command copilot.exe, copilot.cmd -All -ErrorAction SilentlyContinue | Where-Object Source -notmatch "copilot-shim" | Select-Object -First 1; if (-not $cp) { "CLI do Copilot ausente: pule este passo" } else { & $cp.Source plugin marketplace add "obra/superpowers#$r"; & $cp.Source plugin install superpowers@superpowers-dev }
+
+=== PYTHON E OBSIDIAN (para o segundo cerebro e as atualizacoes pelo instalar.py) ===
+Antes, veja se a empresa oferece os dois no Portal da Empresa ou no Software Center:
+instalado por la, pule as linhas de instalacao abaixo.
+
+# Confere se o winget existe (mostra a versao)
+winget --version
+
+# Instala o Python pela Microsoft Store (serve quando www.python.org e bloqueado)
+winget install -e --id 9PNRBTZXMB4Z --source msstore --accept-package-agreements --accept-source-agreements
+
+# Alternativa, so se www.python.org abrir: instala o Python so para o seu usuario
+winget install -e --id Python.Python.3.13 --scope user --accept-package-agreements --accept-source-agreements
+
+# Sem Store e sem www.python.org: peca o Python 3.12 ou mais novo a TI. Rede que barra
+# download de executavel (ate dentro de zip) tambem barra trazer o instalador pelo GitHub,
+# e isso nao se contorna.
+
+# Instala o Obsidian (o instalador dele ja e so do usuario; o winget baixa o .exe do GitHub,
+# entao rede que barra executavel barra este tambem: nesse caso, peca a TI)
+winget install -e --id Obsidian.Obsidian --accept-package-agreements --accept-source-agreements
+
+# Feche e abra o PowerShell, volte a pasta do repositorio e confira (deve mostrar Python 3.13)
+python --version
+
+# Mostra o que o instalador faria, sem mudar nada (feche o Obsidian antes de aplicar)
+python instalar.py
+
+# Aplica a instalacao (pergunta antes de cada etapa)
+python instalar.py --aplicar
+
+=== DEPOIS ===
+Feche todas as janelas do VS Code e abra de novo (o Reload Window nao rele o ambiente).

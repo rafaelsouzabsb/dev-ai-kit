@@ -15,7 +15,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from sc_common import load_config, read_stdin_json, emit, nothing, STATE_DIR, desligada  # noqa: E402
+from sc_common import (load_config, read_stdin_json, emit, nothing, STATE_DIR,  # noqa: E402
+                       desligada, registrar_erro)
 
 WORK_TOOLS = {
     "Write", "Edit", "MultiEdit", "NotebookEdit",
@@ -66,6 +67,8 @@ FORA_DO_COFRE = (
 
 
 def is_vault_action(blob, vault_lower):
+    """Classifica o que a acao toca: "cofre" (caminho dentro do cofre), "fora" (arquivo
+    do sistema de memoria que mora fora dele) ou None (trabalho comum)."""
     # o blob vem de json.dumps, que dobra a barra invertida: D:\x vira D:\\x. Sem
     # desfazer o par primeiro, o caminho vira d://x e nunca casa com o do cofre.
     b = blob.lower().replace("\\\\", "/").replace("\\", "/")
@@ -74,13 +77,16 @@ def is_vault_action(blob, vault_lower):
     if os.name == "nt":
         b = re.sub(r"(^|[\s\"'=(])/([a-z])/", r"\1\2:/", b)
     if vault_lower and vault_lower in b:
-        return True
+        return "cofre"
     if any(p in b for p in FORA_DO_COFRE):
-        return True
-    return "segundo" in b and ("cerebro" in b or u"cérebro" in b)
+        return "fora"
+    return None
 
 
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+# Registro feito pelo shell nao aparece como Write/Edit; o comando que cita caminho do
+# cofre conta, mesmo que seja so um cat de nota (falso positivo aceito).
+REGISTRO_TOOLS = WRITE_TOOLS | {"Bash", "PowerShell"}
 
 
 def count_work(transcript_path, vault_lower):
@@ -119,9 +125,12 @@ def count_work(transcript_path, vault_lower):
                     except Exception:
                         blob = u""
                     ordem += 1
-                    if is_vault_action(blob, vault_lower):
-                        if nome in WRITE_TOOLS:
+                    alvo = is_vault_action(blob, vault_lower)
+                    if alvo == "cofre":
+                        if nome in REGISTRO_TOOLS:
                             ultima_escrita_cofre = ordem
+                        continue
+                    if alvo == "fora":
                         continue
                     if nome not in WORK_TOOLS:
                         continue
@@ -134,7 +143,8 @@ def count_work(transcript_path, vault_lower):
 
 def commit_cofre(vault, cfg, session_id):
     """Versiona o que o agente escreveu no cofre. Silencioso e a prova de falha.
-    True quando houve commit, ou seja, o cofre mudou desde o Stop anterior.
+    O commit leva tudo que esta sujo, de qualquer sessao: e versionamento, nao prova de
+    que ESTA sessao registrou.
 
     Sem isso, uma escrita automatica ruim apaga memoria sem deixar rastro nem desfazer.
     """
@@ -159,15 +169,37 @@ def commit_cofre(vault, cfg, session_id):
                               timeout=20)
         return True
     except Exception:
+        registrar_erro("stop.py")
         return False
 
 
+CABECALHO_VSCODE = '---\napplyTo: "**"\n---\n\n'
+
+
+def _espelhar(destino, novo, cria):
+    """Grava `novo` em `destino` quando difere. Com cria=False so atualiza o que ja existe."""
+    atual = None
+    if os.path.isfile(destino):
+        with io.open(destino, encoding="utf-8", errors="replace") as f:
+            atual = f.read()
+    elif not cria:
+        return
+    if atual == novo:
+        return
+    if not os.path.isdir(os.path.dirname(destino)):
+        return  # maquina sem a ferramenta: os hooks do Cursor e do Copilot tambem passam aqui
+    with io.open(destino, "w", encoding="utf-8", newline="\n") as f:
+        f.write(novo)
+
+
 def sincronizar_agents(vault, cfg):
-    """Espelha _SISTEMA/AGENTS-CODEX.md em ~/.codex/AGENTS.md.
+    """Espelha _SISTEMA/AGENTS-CODEX.md em ~/.codex/AGENTS.md e nos dois arquivos de
+    instrucao do Copilot, que o instalador gera do mesmo texto.
 
     O Codex nao importa arquivo: a unica forma de o cofre ser a fonte do AGENTS.md e
     um link simbolico (exige admin no Windows) ou esta copia. O cofre
     sempre vence — editar ~/.codex/AGENTS.md direto e sobrescrito aqui, de proposito.
+    O Copilot so e atualizado onde o arquivo ja existe: instalar e papel do --aplicar.
     """
     if not cfg.get("sincronizar_agents", True):
         return
@@ -175,19 +207,20 @@ def sincronizar_agents(vault, cfg):
         origem = os.path.join(vault, "_SISTEMA", "AGENTS-CODEX.md")
         if not os.path.isfile(origem):
             return
-        destino = os.path.join(os.path.expanduser("~"), ".codex", "AGENTS.md")
         with io.open(origem, encoding="utf-8", errors="replace") as f:
             novo = f.read()
-        atual = None
-        if os.path.isfile(destino):
-            with io.open(destino, encoding="utf-8", errors="replace") as f:
-                atual = f.read()
-        if atual == novo:
-            return
-        if not os.path.isdir(os.path.dirname(destino)):
-            return  # maquina sem Codex: os hooks do Cursor e do Copilot tambem passam aqui
-        with io.open(destino, "w", encoding="utf-8") as f:
-            f.write(novo)
+        home = os.path.expanduser("~")
+        destinos = (
+            (os.path.join(home, ".codex", "AGENTS.md"), novo, True),
+            (os.path.join(home, ".copilot", "copilot-instructions.md"), novo, False),
+            (os.path.join(home, ".copilot", "instructions", "dev-ai-setup.instructions.md"),
+             CABECALHO_VSCODE + novo, False),
+        )
+        for destino, texto, cria in destinos:
+            try:
+                _espelhar(destino, texto, cria)
+            except Exception:
+                registrar_erro("stop.py")
     except Exception:
         pass
 
@@ -212,7 +245,7 @@ def main():
     # espelha e versiona ANTES de qualquer saida antecipada — vale mesmo quando nada
     # e cobrado. A ordem importa: sincroniza primeiro, para o commit pegar o estado final.
     sincronizar_agents(vault, cfg)
-    cofre_mudou = commit_cofre(vault, cfg, data.get("session_id"))
+    commit_cofre(vault, cfg, data.get("session_id"))
 
     if data.get("stop_hook_active"):
         nothing()
@@ -259,12 +292,6 @@ def main():
     except Exception:
         pass
 
-    # Registro feito por shell (Bash, PowerShell) nao aparece como Write/Edit no
-    # transcript; o commit do cofre neste Stop e a prova de que ele mudou no turno.
-    # A referencia ja avancou acima, para o mesmo trabalho nao ser cobrado depois.
-    if cofre_mudou:
-        nothing()
-
     emit({"decision": "block", "reason": lembrete(cfg)})
 
 
@@ -272,6 +299,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
-        from sc_common import registrar_erro
         registrar_erro('stop.py')
         sys.exit(0)

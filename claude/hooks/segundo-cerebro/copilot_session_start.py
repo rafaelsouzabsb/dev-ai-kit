@@ -24,6 +24,7 @@ def main():
     except Exception:
         pass
     texto = session_start.contexto({"cwd": data.get("cwd")})
+    session_start.marcar_curadoria_vista(texto)
     emit({"additionalContext": texto} if texto else {})
 
 

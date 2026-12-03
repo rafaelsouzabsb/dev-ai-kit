@@ -51,6 +51,42 @@ PERGUNTA = [
     ("PowerShell", "msbuild /t:Publish"),
     ("Bash", "dotnet publish Banco.sqlproj"),
     ("Bash", "rake db:migrate"),
+    ("PowerShell", 'sqlcmd -S . -Q "UPDATE t SET a=1"'),
+    ("Bash", 'psql -c "delete from t"'),
+    ("Bash", 'mysql -e "DROP TABLE t"'),
+    ("Bash", 'sqlite3 db.sqlite "insert into t values(1)"'),
+    ("PowerShell", "sqlcmd -i script.sql"),
+    ("Bash", "psql -f migra.sql"),
+    ("PowerShell", r"Invoke-Sqlcmd -InputFile .\migra.sql"),
+    ("Bash", 'sqlcmd -Q "select 1; drop table t"'),
+    ("Bash", "mysql db < migra.sql"),
+    ("Bash", "cat m.sql | psql"),
+    ("Bash", "psql -fmigra.sql"),
+    ("PowerShell", 'Invoke-Sqlcmd -Query "TRUNCATE TABLE t"'),
+    ("Bash", 'cd db && psql -d x -c "Alter table t add c int"'),
+    ("Bash", "git clean -fd"),
+    ("Bash", "git clean -xdf"),
+    ("PowerShell", "git -C D:/repo clean --force -d"),
+    ("Bash", "git checkout -- ."),
+    ("Bash", "git checkout -- src/a.cs"),
+    ("Bash", "git checkout ."),
+    ("Bash", "git checkout HEAD~1 -- a.txt"),
+    ("Bash", "git checkout -f main"),
+    ("Bash", "git status && git checkout -- ."),
+    ("Bash", "git restore ."),
+    ("Bash", "git restore src/a.cs"),
+    ("Bash", "git restore --staged --worktree a.txt"),
+    ("Bash", "git restore -SW a.txt"),
+    ("Bash", "git push --delete origin feat"),
+    ("Bash", "git push origin -d feat"),
+    ("Bash", "git push origin :feat"),
+    ("Bash", "dotnet user-secrets list"),
+    ("PowerShell", 'dotnet user-secrets set "Db:Senha" "x" --project src/Api'),
+    ("Bash", "dotnet user-secrets clear"),
+    ("Bash", "cat cert.pfx"),
+    ("PowerShell", "certutil -dump .\\certs\\api.p12"),
+    ("PowerShell", r'Get-Content "$env:APPDATA\Microsoft\UserSecrets\abc-123\secrets.json"'),
+    ("Bash", "cat ~/.microsoft/usersecrets/abc/secrets.json"),
 ]
 
 PASSA = [
@@ -77,6 +113,28 @@ PASSA = [
     ("Bash", "liquibase update-sql"),
     ("Bash", "dotnet publish Api.csproj -c Release"),
     ("Bash", 'git -C "D:/x y" status'),
+    ("PowerShell", 'sqlcmd -Q "SELECT 1"'),
+    ("Bash", 'psql -c "select * from t"'),
+    ("PowerShell", "sqlcmd -?"),
+    ("PowerShell", 'sqlcmd -S . -I -Q "select created from t"'),
+    ("Bash", 'psql -c "select 1" && echo update'),
+    ("Bash", "mysql --version"),
+    ("Bash", "psql -c 'select 1' && rm tmp.sql"),
+    ("Bash", "git clean -n"),
+    ("Bash", "git clean -nd"),
+    ("Bash", "git clean --dry-run -d"),
+    ("Bash", "git checkout main"),
+    ("Bash", "git checkout -b feat origin/main"),
+    ("Bash", "git restore --staged a.txt"),
+    ("Bash", "git restore -S a.txt"),
+    ("Bash", "git push origin feat"),
+    ("Bash", "git push https://github.com/x/y.git feat"),
+    ("Bash", "git branch -d feat"),
+    ("Bash", 'git commit -m "clean checkout restore"'),
+    ("Bash", "dotnet user-secrets init"),
+    ("Bash", "cat appsettings.Development.json"),
+    ("Bash", "cat secrets.json.example"),
+    ("Bash", "dotnet dev-certs https --trust"),
 ]
 
 
@@ -118,10 +176,23 @@ class Pipe(unittest.TestCase):
         self.assertEqual(pipe(chamada("Read", file_path="/app/settings.json")), (0, ""))
         self.assertEqual(pipe(chamada("Grep", pattern="env", path="/app/src")), (0, ""))
 
+    def test_read_e_grep_de_segredo_do_dotnet(self):
+        segredo = "C:\\Users\\x\\AppData\\Roaming\\Microsoft\\UserSecrets\\abc\\secrets.json"
+        self.assertIn('"ask"', pipe(chamada("Read", file_path=segredo))[1])
+        self.assertIn('"ask"', pipe(chamada("Read", file_path="D:\\app\\certs\\api.pfx"))[1])
+        self.assertIn('"ask"', pipe(chamada("Grep", pattern="x", glob="*.p12"))[1])
+        self.assertEqual(pipe(chamada("Read", file_path="D:\\app\\appsettings.json")), (0, ""))
+        self.assertEqual(pipe(chamada("Read", file_path="D:\\app\\docs\\pfx.md")), (0, ""))
+
     def test_outra_ferramenta_e_entrada_estranha_passam(self):
         self.assertEqual(pipe(chamada("Write", file_path="/app/.env", content="x")), (0, ""))
         self.assertEqual(pipe({}), (0, ""))
         self.assertEqual(pipe({"tool_name": "Bash", "tool_input": None}), (0, ""))
+
+    def test_escrita_em_banco_diz_o_motivo(self):
+        _, saida = pipe(chamada("Bash", command='psql -c "delete from t"'))
+        self.assertIn("escrita em banco", json.loads(saida)["hookSpecificOutput"]
+                      ["permissionDecisionReason"])
 
     def test_saida_em_ascii(self):
         _, saida = pipe(chamada("Bash", command="git reset --hard"))
