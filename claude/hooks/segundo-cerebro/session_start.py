@@ -98,7 +98,7 @@ Regras duras:
   "## Historico" com a data, o que mudou e por que.
 - Depois de escrever/atualizar, ATUALIZE a linha no indice da categoria
   (00 - INDICES/): "- [[Nota]] — resumo (projetos: x, y)".
-- LINHA DE INDICE = UMA frase, ate ~120 caracteres. Caso novo, corolario e detalhe
+- LINHA DE INDICE = UMA frase, resumo de ate ~120 caracteres depois do [[titulo]]. Caso novo, corolario e detalhe
   vao no corpo da NOTA, nunca na linha: o que passa do limite e cortado na leitura
   automatica e so serve para estourar o teto dos indices.
 - NOME DO ARQUIVO = o [[titulo]] da linha de indice, CARACTERE POR CARACTERE,
@@ -232,7 +232,11 @@ def mapa_notas(vault):
         if isinstance(projetos, str):
             projetos = [projetos]
         caminho = meta.get("caminho") or ""
+        stack = meta.get("stack") or []
+        if isinstance(stack, str):
+            stack = [stack]
         por_titulo[titulo] = {
+            "stack": [s.strip().lower() for s in stack if isinstance(s, str) and s.strip()],
             "titulo": titulo,
             "escopo": escopo_de(meta),
             "clientes": clientes_de(meta),
@@ -531,6 +535,76 @@ def relevante(info, cliente, cwd, cliente_final=None):
     return True
 
 
+# Familia de cada termo que as notas usam em `stack:`. Termo fora do mapa nao rebaixa a
+# nota: vocabulario novo no cofre nao pode sumir com o resumo dela.
+FAMILIAS = {
+    "dotnet": ("dotnet", "csharp", "efcore", "ef-core", "aspnetcore", "aspnet-mvc", "rdlc",
+               "questpdf", "nuget", "iis", "hangfire", "identity", "skiasharp",
+               "system-drawing", "blazor"),
+    "sql": ("sqlserver", "ssdt", "postgresql", "sql"),
+    "angular": ("angular", "angular-material", "coreui", "rxjs"),
+    "node": ("node", "npm", "javascript", "typescript", "react", "vue", "jquery",
+             "devextreme", "playwright", "jam"),
+    "python": ("python", "pymupdf"),
+    "powershell": ("powershell",),
+}
+UNIVERSAIS = ("qualquer", "n/a", "git", "windows", "docker", "azure-devops")
+FAMILIA_DO_TERMO = dict((t, fam) for fam, termos in FAMILIAS.items() for t in termos)
+
+# marcador no repositorio -> familias que ele indica
+MARCADORES = (
+    (re.compile(r".*\.(csproj|sln|slnx|fsproj)$"), ("dotnet", "sql")),
+    (re.compile(r".*\.sqlproj$"), ("sql",)),
+    (re.compile(r"^angular\.json$"), ("angular", "node")),
+    (re.compile(r"^package\.json$"), ("node",)),
+    (re.compile(r"^(pyproject\.toml|requirements.*\.txt|setup\.py)$"), ("python",)),
+    (re.compile(r".*\.py$"), ("python",)),
+    (re.compile(r".*\.ps1$"), ("powershell",)),
+)
+PASTAS_PESADAS = {"node_modules", "bin", "obj", "dist", "build", "packages", "venv", ".venv",
+                  "__pycache__", "wwwroot", "coverage"}
+
+
+def stack_do_repositorio(cwd, profundidade=3, limite_pastas=400):
+    """Familias de stack achadas pelos arquivos do repositorio (raiz do git, ou o cwd)."""
+    raiz = _git(cwd, "rev-parse", "--show-toplevel") or cwd
+    if not raiz or not os.path.isdir(raiz):
+        return set()
+    achadas, vistas = set(), 0
+    base = raiz.rstrip("/\\").count(os.sep)
+    for pasta, dirs, arqs in os.walk(raiz):
+        vistas += 1
+        if vistas > limite_pastas:
+            break
+        if pasta.rstrip("/\\").count(os.sep) - base >= profundidade:
+            dirs[:] = []
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in PASTAS_PESADAS]
+        for a in arqs:
+            for padrao, familias in MARCADORES:
+                if padrao.match(a.lower()):
+                    achadas.update(familias)
+    return achadas
+
+
+def afinidade(info, familias_repo):
+    """0 casa com a stack do repositorio, 1 neutra, 2 de outra stack (so o titulo entra)."""
+    if not familias_repo or not info or not info.get("stack"):
+        return 1
+    termos = info["stack"]
+    if any(t in UNIVERSAIS for t in termos):
+        return 1
+    familias = set(FAMILIA_DO_TERMO.get(t) for t in termos)
+    if None in familias:
+        return 1
+    return 0 if familias & familias_repo else 2
+
+
+def resumo_da_linha(resto):
+    """O que vem depois do [[titulo]]: e so isso que o teto de linha mede."""
+    m = re.match(r"^\[\[[^\]]*\]\]\s*(?:[—–-]\s*)?", resto)
+    return resto[m.end():] if m else resto
+
+
 PROIBIDOS = ':<>"|?*'
 
 
@@ -715,6 +789,11 @@ def contexto(data):
         u"  [projeto:<X>]   vale so nesse repositorio\n"
         u"Mesmo dentro do cliente certo, confira `versao` e `arquitetura` da nota\n"
         u"contra o projeto atual antes de aplicar.\n")
+    familias_repo = stack_do_repositorio(cwd)
+    if familias_repo:
+        partes.append(
+            u"Stack do repositorio: %s. Nota de outra stack entra so com o titulo, e as\n"
+            u"da mesma stack vem primeiro.\n" % u", ".join(sorted(familias_repo)))
 
     teto_roster = int(cfg.get("max_chars_roster", 4000))
     usado = sum(len(p) for p in partes)
@@ -749,7 +828,10 @@ def contexto(data):
 
         # So as linhas de nota entram. Frontmatter, titulo, descricao e o bloco
         # "Formato de cada linha" sao instrucao para ESCREVER indice — inuteis aqui.
-        mantidas, titulos, acima = [], [], 0
+        # (afinidade, ordem no indice, linha completa, so titulo): a de outra stack entra
+        # so com o titulo, e as que casam com o repositorio vem antes, porque o _caber
+        # da o resumo as primeiras que cabem.
+        entradas, acima = [], 0
         for linha in corpo.splitlines():
             m = LINHA_NOTA.match(linha.strip())
             if not m:
@@ -757,14 +839,19 @@ def contexto(data):
             titulo = m.group(1).strip()
             indexadas.add(titulo)
             resto = re.sub(r"^-\s*", "", linha.strip())
-            if teto_linha and len(resto) > teto_linha:
+            resumo = resumo_da_linha(resto)
+            longa = teto_linha and len(resumo) > teto_linha
+            if longa:
                 acima += 1
             info = notas.get(titulo)
             if relevante(info, cliente, cwd, cliente_final):
-                if teto_linha and len(resto) > teto_linha:
-                    resto = resto[:teto_linha].rstrip() + u" [...abra a nota]"
-                mantidas.append(u"- %-14s %s" % (rotulo(info), resto))
-                titulos.append(u"- %s [[%s]]" % (rotulo(info), titulo))
+                if longa:
+                    resto = resto[:len(resto) - len(resumo) + teto_linha].rstrip() \
+                        + u" [...abra a nota]"
+                so_titulo = u"- %s [[%s]]" % (rotulo(info), titulo)
+                grau = afinidade(info, familias_repo)
+                completa = so_titulo if grau == 2 else u"- %-14s %s" % (rotulo(info), resto)
+                entradas.append((grau, len(entradas), completa, so_titulo))
             else:
                 dono = (info["clientes"] or ["?"])[0] if info else "?"
                 if info and info.get("clientes_finais"):
@@ -776,6 +863,9 @@ def contexto(data):
         categoria = nome[:-3]
         if acima:
             longas.append((categoria, acima))
+        entradas.sort()
+        mantidas = [e[2] for e in entradas]
+        titulos = [e[3] for e in entradas]
         if mantidas:
             categorias.append((categoria, mantidas, titulos))
 

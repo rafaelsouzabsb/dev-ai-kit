@@ -7,11 +7,11 @@ Configuração do Claude Code, do Codex, do Cursor e do GitHub Copilot que uso e
 | Peça | Onde entra | O que faz |
 |---|---|---|
 | **Modo orquestrador** | Claude (`~/.claude/CLAUDE.md`) | Quando delegar a subagente, qual modelo usar e como fazer o briefing. |
-| **`/demanda`** | as quatro ferramentas | Lê a task, classifica o tamanho e escolhe o caminho; chama o Superpowers só em demanda grande. |
-| **Agente `qa`** | as quatro ferramentas | Valida a entrega no navegador, em desktop e mobile, contra os critérios de aceite. |
+| **`/demanda`** | as quatro ferramentas | Lê a task, classifica o tamanho e escolhe o caminho; chama o Superpowers só em demanda grande. Vem no [plugin `dev-ai-kit`](#plugin-dev-ai-kit): `/dev-ai-kit:demanda` no Claude (o autocompletar acha por `/demanda`). |
+| **Agente `qa`** | as quatro ferramentas | Valida a entrega no navegador, em desktop e mobile, contra os critérios de aceite. No plugin, `dev-ai-kit:qa`. |
 | **Superpowers** | as quatro ferramentas | Plugin `obra/superpowers`, na mesma versão fixa em todas. |
 | **Segundo cérebro** | as quatro ferramentas (opcional) | Cofre de notas no Obsidian, com hooks que injetam os índices no início da sessão e cobram o registro no fim, mais o `_SISTEMA` (protocolo, regras de trabalho e de código, templates). |
-| **Guarda** | só Claude | Pede confirmação antes de migration, DACPAC, escrita em banco, push forçado ou que apaga branch, `reset --hard`, git que descarta alteração (`clean`, `checkout --`, `restore`) e leitura de `.env` e de segredo do .NET. |
+| **Guarda** | as quatro ferramentas | Pede confirmação (no Codex, nega e pede o sim em texto) antes de migration, DACPAC, escrita em banco, push forçado ou que apaga branch, `reset --hard`, git que descarta alteração (`clean`, `checkout --`, `restore`) e leitura de `.env` e de segredo do .NET. |
 | **Context7 e MarkItDown** | as quatro ferramentas | MCP com a documentação da biblioteca na versão do projeto, e conversão local de PDF, Word, Excel e PowerPoint em Markdown. |
 | **Compactação local** | só Claude | Compacta em ~75% da janela e guarda o que o `/compact` costuma perder. Tudo na máquina, sem modelo e sem enviar nada a terceiros. |
 
@@ -197,7 +197,8 @@ Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que f
 | `--doctor` | Confere a máquina item a item, só leitura; sai 1 se houver FALHA. Ver [Doctor](#doctor). |
 | `--rede` | Junto com `--doctor` ou `--aplicar`, liga o teste de rede dos MCP (Context7 e MarkItDown). Sem ele, nada sai da máquina. |
 | `--empacotar` | Gera um zip do kit para outra pessoa, sem dado pessoal. |
-| `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público. |
+| `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público, com a tag do plugin. |
+| `--plugin-local` | Junto com `--aplicar`, instala o plugin `dev-ai-kit` do próprio clone, sem tag, para provar uma mudança antes de publicar. |
 | `--publicar-web` | Publica no gist os scripts de `web/`. |
 
 ## Atualizar uma máquina
@@ -232,11 +233,13 @@ Todo arquivo sobrescrito ganha backup em `~/.claude/backups/dev-ai-setup/<data-h
 
 **O Superpowers fica numa versão fixa** (`SUPERPOWERS_REF` no `instalar.py`, hoje `v7.0.2`), igual no Claude, no Codex, no Cursor e no Copilot. O `--aplicar` leva todas para essa versão. Para atualizar, troque a constante, rode os testes, commite e aplique em cada máquina.
 
+**O plugin `dev-ai-kit` também** (`KIT_PLUGIN_VERSAO`, tag `v<versão>` do repositório público). Mudou o `/demanda`, o `/resumo-sessao` ou o `qa`: suba a constante, rode `--gerar` e os testes, commite, `--publicar` (cria a tag) e `--aplicar` em cada máquina. Sem subir a versão, o `--publicar` recusa, porque a máquina na tag antiga nunca receberia a mudança.
+
 ## Mudar a configuração
 
 O repositório é a fonte: **edite aqui**, commite e rode `--aplicar`.
 
-**O `/demanda` e o `qa` têm uma fonte só**, em `fontes/`. Os trechos que valem só para uma ferramenta ficam entre `<!-- claude -->` e `<!-- /claude -->`, ou entre `<!-- codex -->` e `<!-- /codex -->`. Depois de editar a fonte, refaça os quatro arquivos em `claude/` e `codex/` e commite tudo. Se a fonte e os gerados estiverem fora de sincronia, o instalador e os testes recusam rodar.
+**O `/demanda` e o `qa` têm uma fonte só**, em `fontes/`. Os trechos que valem só para uma ferramenta ficam entre `<!-- claude -->` e `<!-- /claude -->`, ou entre `<!-- codex -->` e `<!-- /codex -->`. Depois de editar a fonte, refaça os arquivos gerados (as cópias soltas em `claude/`, `agentes/`, `codex/`, `cursor/` e `copilot/`, a árvore `plugin/` e os manifestos do plugin) e commite tudo. Se a fonte e os gerados estiverem fora de sincronia, o instalador e os testes recusam rodar.
 
 ```bash
 python instalar.py --gerar
@@ -309,6 +312,7 @@ python instalar.py --ligar=superpowers
 | `compactacao` | Os hooks `PreCompact`, `PostCompact` e `reinjecao.py` não fazem nada. O `autoCompactWindow` e o `idleCompaction` do `settings.json` ficam como estão. |
 | `orquestrador` | A seção "Modo orquestrador" sai do `~/.claude/CLAUDE.md` (entre os marcadores `orquestrador:inicio` e `orquestrador:fim`). Se o arquivo foi editado na máquina, fica como está, como no `--aplicar`. Enquanto a peça estiver desligada, o `--coletar` pula o `CLAUDE.md`. |
 | `guarda` | O hook continua no `settings.json` e sai logo no início, sem perguntar nada. |
+| `plugin` | O plugin `dev-ai-kit` (`/demanda`, `/resumo-sessao` e o `qa`), do mesmo jeito que o Superpowers: `enabledPlugins` no Claude, `enabled = false` no Codex, `copilot plugin disable` no Copilot. A cópia solta que o plugin substituiu não volta. |
 | `superpowers` | Claude: `enabledPlugins` em `false`. Codex: `enabled = false` na seção do plugin no `config.toml` (a CLI do Codex não tem `disable`). Copilot: `copilot plugin disable`. O Cursor importa o plugin do Claude; com um clone local do Cursor, o instalador avisa para desligar pela tela de plugins. O `--aplicar` só desliga: religar fica com o `--ligar`, para não religar o que alguém desligou à mão. |
 
 A escolha fica em `~/.claude/dev-ai-setup-pecas.json`, lida pelo instalador e pelos hooks. O `--aplicar` a respeita, o `--status` lista as peças desligadas e o `--remover` não apaga o arquivo. O `instalar-copilot.ps1` não tem esse comando.
@@ -436,9 +440,10 @@ O comando:
 2. ajusta o README para quem chega pelo repositório público: o título vira `dev-ai-kit` e o passo 1 manda cloná-lo, no lugar de descompactar o pacote;
 3. clona o repositório público numa pasta temporária e **espelha** o pacote nele, então o que saiu da fonte também sai de lá;
 4. mostra o `git diff --stat` e pergunta se publica (Não é o padrão; `--sim` publica sem perguntar);
-5. faz um commit "Versao gerada do commit `<commit>` do kit", com o seu login e o e-mail noreply do GitHub (`<id>+<login>@users.noreply.github.com`, os dois lidos do `gh`; o `user.name` não entra), e o push na `main`.
+5. faz um commit "Versao gerada do commit `<commit>` do kit", com o seu login e o e-mail noreply do GitHub (`<id>+<login>@users.noreply.github.com`, os dois lidos do `gh`; o `user.name` não entra), e o push na `main`;
+6. cria a tag `v<KIT_PLUGIN_VERSAO>` do plugin, se ela ainda não existe, e a envia junto com a `main` num push só (`--atomic`). Se a tag já existe e os arquivos do plugin (`plugin/` e os manifestos) mudaram desde ela, recusa antes de commitar e pede para subir a versão.
 
-Sem mudança desde a última publicação, ele avisa e não faz commit. O repositório público fica em `https://github.com/<dono do origin>/dev-ai-kit` (`NOME_PUBLICO` no `instalar.py`), e o push usa a credencial do git da máquina (`gh auth setup-git`). Issue ou PR aberto lá tem de ser portado à mão para cá: o público é só saída.
+Sem mudança desde a última publicação, ele avisa e não faz commit (só cria a tag, se faltar). O repositório público fica em `https://github.com/<dono do origin>/dev-ai-kit` (`NOME_PUBLICO` no `instalar.py`), e o push usa a credencial do git da máquina (`gh auth setup-git`). Issue ou PR aberto lá tem de ser portado à mão para cá: o público é só saída.
 
 ## Como funciona
 
@@ -456,7 +461,8 @@ Referência de cada peça, para quando precisar mexer ou investigar.
 | `cursor/agents/` | `~/.cursor/agents/` (o agente `qa` do Cursor, com `readonly: true`) |
 | `cursor/skills/` | `~/.cursor/skills/` (a skill `segundo-cerebro`, só com o cofre) |
 | `copilot/agents/` | `~/.copilot/agents/` (o agente `qa` do Copilot) |
-| `fontes/` | não é instalada: gera o `/demanda` e o `qa` de `claude/` e `codex/` |
+| `fontes/` | não é instalada: gera o `/demanda` e o `qa` de `claude/`, `agentes/`, `codex/`, `cursor/`, `copilot/` e `plugin/` |
+| `plugin/`, `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `.github/plugin/` | não são copiados: são o plugin `dev-ai-kit`, que cada ferramenta instala do repositório público (ver [Plugin dev-ai-kit](#plugin-dev-ai-kit)) |
 | `instalar-copilot.ps1` | instalador só do Copilot, sem Python (ver [Máquina sem Python](#máquina-sem-python-só-com-o-copilot-windows)) |
 
 Os `.md` levam marcadores trocados na instalação: `{{COFRE}}`, `{{COFRE_WIN}}`, `{{REGRAS}}`, `{{REGRAS_WIN}}`, `{{CLIENTES}}` e `{{CLIENTES_CURTO}}`.
@@ -484,7 +490,7 @@ O que muda entre os sistemas (pastas do VS Code e do Obsidian, instalação do O
 
 Os scripts ficam em `~/.claude/hooks/segundo-cerebro/`.
 
-**Claude.** O `SessionStart` injeta o protocolo e os índices do cofre filtrados para o cliente da pasta; o `Stop` cobra o registro no fim do trabalho, decidindo pelo transcript da própria sessão (houve trabalho nela e ela ainda não registrou no cofre), não pelo último commit do cofre, que outra sessão ou ferramenta pode ter feito. O Claude Code corta cada `additionalContext` em 10.000 caracteres e, acima disso, entrega ao modelo só um preview de 2.000 e o caminho de um arquivo que ele não manda ler. O protocolo e os índices passam de 20 mil, e até 2026-11-22 chegavam só até o começo do protocolo. Como o teto vale por hook, o instalador registra 4 entradas do `session_start.py`, com `--parte 1` a `--parte 4`. O espaço dos índices é dividido por categoria: preferências e decisões entram inteiras, e o resto do orçamento é repartido em partes iguais entre as demais categorias, sem cortar linha no meio. O que não cabe na cota de uma categoria perde primeiro o resumo (fica o título) e, se ainda não couber, o título também, com um aviso no texto. O contexto é calculado uma vez por sessão e guardado, para as partes não o recalcularem. Cada parte monta o mesmo contexto e devolve um pedaço de até 9.500 caracteres, quebrado em fim de linha e marcado `[segundo-cerebro: parte k de n]`. Hoje dá 3 partes; a 4ª é folga e sai vazia. O que passar de 4 partes é cortado com aviso no texto e uma linha no `erro.log`. Sem `--parte`, o script devolve o texto inteiro, como o `--aplicar` usa para conferir o hook.
+**Claude.** O `SessionStart` injeta o protocolo e os índices do cofre filtrados para o cliente da pasta; o `Stop` cobra o registro no fim do trabalho, decidindo pelo transcript da própria sessão (houve trabalho nela e ela ainda não registrou no cofre), não pelo último commit do cofre, que outra sessão ou ferramenta pode ter feito. O Claude Code corta cada `additionalContext` em 10.000 caracteres e, acima disso, entrega ao modelo só um preview de 2.000 e o caminho de um arquivo que ele não manda ler. O protocolo e os índices passam de 20 mil, e até 2026-11-22 chegavam só até o começo do protocolo. Como o teto vale por hook, o instalador registra 4 entradas do `session_start.py`, com `--parte 1` a `--parte 4`. O espaço dos índices é dividido por categoria: preferências e decisões entram inteiras, e o resto do orçamento é repartido em partes iguais entre as demais categorias, sem cortar linha no meio. O que não cabe na cota de uma categoria perde primeiro o resumo (fica o título) e, se ainda não couber, o título também, com um aviso no texto. O contexto é calculado uma vez por sessão e guardado, para as partes não o recalcularem. Cada parte monta o mesmo contexto e devolve um pedaço de até 9.500 caracteres, quebrado em fim de linha e marcado `[segundo-cerebro: parte k de n]`. Dentro de cada categoria, as notas cuja `stack:` casa com a do repositório vêm primeiro, e as de outra stack entram só com o título. A stack sai dos arquivos do repositório, até 3 pastas abaixo da raiz do git (`.csproj`/`.sln` é .NET e SQL, `angular.json` é Angular e Node, `package.json` é Node, `.py` e `pyproject.toml` são Python, `.ps1` é PowerShell). Nota sem `stack`, com `qualquer`, com ferramental (git, Windows) ou com termo que o hook não conhece fica neutra, na ordem do índice. O teto de linha (`max_chars_linha`, 120) mede só o resumo, depois do `[[título]]`. Hoje o contexto enche as 4 partes. O que passar de 4 partes é cortado com aviso no texto e uma linha no `erro.log`. Sem `--parte`, o script devolve o texto inteiro, como o `--aplicar` usa para conferir o hook.
 
 **Codex.** Hooks em `~/.codex/hooks.json`, instalados só se `~/.codex` existir. O `SessionStart` injeta os mesmos índices do Claude. O `Stop` versiona o cofre e cobra o registro uma vez por trabalho novo. Ele decide pelo git, comparando o repositório da sessão e o cofre com o estado do início da sessão, porque o transcript do Codex não é interface estável. **O Codex só roda hook aprovado**: depois de instalar, aprove os dois na tela de hooks do Codex.
 
@@ -503,6 +509,9 @@ O relatório sai no stdout e em `state/curadoria-AAAA-MM-DD.md`, com:
 - `versao` ou `arquitetura` vazio, ou com o texto do modelo, em `01 - PADRÕES` e `05 - STACK`;
 - `[[link]]` sem nota de destino (fora de bloco de código);
 - nota sem linha em nenhum índice.
+- o mesmo título em duas pastas (o hook indexa pelo título, e só uma chega ao contexto);
+- nota técnica (`01 - PADRÕES`, `05 - STACK`, `06 - APRENDIZADOS`) de escopo `global` com `stack` técnica e sem promoção registrada no `## Histórico` (ferramental como git, Claude Code e Obsidian nasce global e fica de fora);
+- nota técnica sem `stack`, que o início da sessão não consegue ranquear.
 
 Contradição entre notas exige leitura e fica fora do script. A rodada mensal é o extra `curadoria`, oferecido só com o segundo cérebro: o `--aplicar` pergunta e, aceito, agenda `curadoria.py` no dia 1, às 9h, no agendador do sistema (`schtasks` no Windows, LaunchAgent no macOS, uma linha de crontab no Linux), sem modelo. A primeira sessão depois de cada relatório novo mostra uma linha com a data, o número de avisos e o caminho; `--desligar=curadoria` e `--remover` tiram a tarefa. Se o app do Claude ainda tem a tarefa `curadoria-mensal-cofre` (Scheduled tasks), o kit avisa para apagá-la lá, para o relatório não sair duas vezes. Se a máquina estiver desligada às 9h do dia 1, a rodada daquele mês não acontece; rode `curadoria.py` à mão. No macOS, com o cofre em `~/Documents`, na Mesa ou no iCloud Drive, o LaunchAgent pode ser barrado pela privacidade do sistema (TCC) e a rodada falha calada: dê Acesso Total ao Disco ao Python dos hooks ou rode `curadoria.py` à mão.
 
@@ -517,7 +526,24 @@ Mesma versão fixa em todas as ferramentas (ver [Atualizar uma máquina](#atuali
 | Cursor | o Cursor importa os plugins do Claude (Third-Party Imports, ligado por padrão). Com o Superpowers do Claude na versão fixa, o kit não instala outro, e um clone antigo em `~/.cursor/plugins/local/superpowers` vai para o backup, para as skills não aparecerem em dobro. Sem o Claude, o kit clona `obra/superpowers` na tag nessa pasta; o repositório já traz o manifesto do Cursor. Se você desligar a importação no Cursor, o Superpowers some de lá; instale-o pela tela de plugins do Cursor. |
 | Copilot | pela CLI do Copilot, com `copilot plugin marketplace add obra/superpowers#<tag>` e `copilot plugin install superpowers@superpowers-dev`. O VS Code usa o que a CLI instala. O `copilot` que o VS Code põe no PATH é só um atalho que manda instalar a CLI; sem a CLI (`winget install GitHub.Copilot`), o instalador avisa e pula. |
 
-### Guarda (Claude)
+### Plugin dev-ai-kit
+
+O `/demanda`, o `/resumo-sessao` e o agente `qa` entram como plugin, no molde do Superpowers: nome com prefixo próprio (sem colisão com skill de projeto ou de outro plugin), versão por tag e ligar/desligar pela ferramenta. O repositório público é o marketplace, e a tag é `v<KIT_PLUGIN_VERSAO>`. O dono vem do `origin` deste clone; sem remoto (pacote zip), não há plugin e valem as cópias soltas.
+
+| Ferramenta | Como entra | Nomes |
+|---|---|---|
+| Claude | `claude plugin marketplace add <dono>/dev-ai-kit#<tag>` e `claude plugin install`, mais `extraKnownMarketplaces` e `enabledPlugins` no `settings.json` | `/dev-ai-kit:demanda`, `/dev-ai-kit:resumo-sessao`, agente `dev-ai-kit:qa` |
+| Codex | `codex plugin marketplace add <dono>/dev-ai-kit --ref <tag>` e `codex plugin add` | `dev-ai-kit:demanda`. O plugin do Codex não carrega agente: o `qa` continua cópia solta em `~/.codex/agents/` |
+| Copilot | `copilot plugin marketplace add <dono>/dev-ai-kit#<tag>` e `copilot plugin install`; lê o `.github/plugin/plugin.json`, que aponta para a variante neutra | `/demanda` (sem prefixo) e agente `dev-ai-kit:qa` |
+| Cursor | não instala nada: importa os plugins do Claude, como o Superpowers. Sem o Claude, ficam as cópias soltas | os do Claude |
+
+Cada manifesto aponta para a sua variante em `plugin/` (`claude`, `codex`, `copilot`), gerada de `fontes/`. Nas variantes do Claude e do Copilot, o `/demanda` chama o agente por `dev-ai-kit:qa`; na do Codex, por `qa`.
+
+**Cópias soltas.** Saem com backup só quando o plugin daquela ferramenta está confirmado no disco (versão lida da instalação); antes disso ficam, porque perder a `/demanda` é pior que tê-la duas vezes. O `~/.agents/skills/demanda` é lido por Codex, Copilot e Cursor, e no Copilot a skill pessoal esconde a do plugin com o mesmo nome: ele sai quando todas as presentes têm o plugin. Cópia editada na máquina fica, e o `--doctor` avisa que ela convive com o plugin.
+
+**Testar antes de publicar.** `python instalar.py --aplicar --plugin-local` registra este clone como marketplace de diretório e o doctor aceita qualquer versão instalada. Cada ferramenta lê o clone de um jeito: o Claude copia a árvore de trabalho e é reinstalado a cada `--aplicar` (o cache dele é por versão, e a versão não muda entre um teste e outro); o Codex copia **só o que está commitado**, e o kit avisa quando `plugin/` ou os manifestos têm mudança sem commit; o Copilot lê o clone ao vivo, sem copiar. Para voltar à tag, rode o `--aplicar` sem a opção (o Claude reinstala, para não ficar com o conteúdo do clone).
+
+### Guarda
 
 Um hook `PreToolUse` (`~/.claude/hooks/guarda/guarda.py`, matcher `Bash|PowerShell|Read|Grep`) abre a caixa de permissão (`permissionDecision: "ask"`) antes de:
 - migration de banco: `dotnet ef database update|drop`, `Update-Database`, `Drop-Database`, e os equivalentes de Prisma, Django, Laravel, Rails, Alembic, Flyway, Liquibase, Knex, Sequelize e TypeORM;
@@ -533,7 +559,17 @@ Você aprova na hora e o Claude segue. No modo auto a caixa também aparece, por
 
 **Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Isso vale também para o cliente SQL: um verbo dentro de um `select` ou o nome do cliente numa mensagem de commit também perguntam. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), o `appsettings.*.json` (o agente lê o tempo todo, e perguntar a cada leitura viraria clique automático), `git switch --discard-changes` e `git stash drop`/`clear`.
 
-Entra com ou sem o segundo cérebro, só no Claude: Codex, Cursor e Copilot não têm a guarda. Erro do script não trava a sessão e vai para `~/.claude/hooks/guarda/state/erro.log`, que o `--status` conta.
+**Nas outras ferramentas** o mesmo `guarda.py` roda com `--ferramenta`, pelo lançador, e responde no formato de cada uma (doc dos hooks de cada ferramenta, conferida em 2026-12-03):
+
+| Ferramenta | Evento | Como pergunta |
+|---|---|---|
+| Codex | `PreToolUse` em `~/.codex/hooks.json` | O Codex lê o `ask` e deixa o comando rodar, então a guarda **nega** e manda o agente pedir o sim em texto. Com o sim, ele repete o comando com o prefixo `GUARDA_CONFIRMADO=1` (no PowerShell, `$env:GUARDA_CONFIRMADO=1;`), que passa. É instrução, não trava: o agente consegue usar o prefixo sem perguntar. O `apply_patch` não é conferido. |
+| Cursor | `beforeShellExecution` e `beforeReadFile` em `~/.cursor/hooks.json` | No shell, `permission: "ask"`. A leitura de arquivo só aceita permitir ou negar: a do `.env` e do segredo do .NET é negada, com a orientação de ler pelo terminal, que pergunta. |
+| Copilot | `preToolUse` em `~/.copilot/hooks/guarda.json` | `permissionDecision: "ask"`. No modo autopilot e no agente na nuvem o Copilot troca o `ask` por negar. |
+
+Nas três, a guarda procura o comando e o caminho pelo nome do campo (`command`, `path`, `file_path`...), e não pelo nome da ferramenta, que muda entre elas. O `--doctor` roda a do Cursor e a do Copilot com uma entrada inofensiva; a do Codex fica de fora, como a do Claude no grupo `hooks`.
+
+Entra com ou sem o segundo cérebro. Erro do script não trava a sessão e vai para `~/.claude/hooks/guarda/state/erro.log`, que o `--status` conta.
 
 ### Context7 e MarkItDown
 

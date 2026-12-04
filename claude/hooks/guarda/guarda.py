@@ -6,6 +6,8 @@ publicação de DACPAC, escrita em banco por cliente SQL, git push forçado ou q
 git reset --hard, git que descarta alteração da árvore (clean, checkout --, restore), leitura
 de .env e de segredo do .NET (user-secrets e certificado .pfx/.p12). O resto passa em
 silêncio. Só biblioteca padrão e Python 3.9: o CI roda nas duas pontas.
+
+Com --ferramenta codex|cursor|copilot, lê a entrada e responde no formato daquela ferramenta.
 """
 import io
 import json
@@ -199,8 +201,99 @@ def motivo(entrada):
     return None
 
 
-def decidir(entrada):
+# Campos que trazem o comando ou o caminho nas ferramentas que nao sao o Claude. A entrada de
+# cada uma muda de nome (tool_input, toolArgs) e de ferramenta (Bash, shell, view): procurar
+# pelo nome do campo aguenta ferramenta nova sem mexer aqui.
+CAMPOS_COMANDO = ("command", "cmd", "script")
+CAMPOS_CAMINHO = ("file_path", "filePath", "path", "filename")
+# O Codex so nega: o "ask" dele e lido e ignorado, e o comando roda (doc dos hooks, 2026-12).
+# A marca no comando libera a segunda tentativa, depois do sim do usuario.
+MARCA_CONFIRMADO = "GUARDA_CONFIRMADO=1"
+
+
+def _argumentos(dados):
+    if isinstance(dados, str):
+        try:
+            dados = json.loads(dados)
+        except ValueError:
+            return {"command": dados}
+    return dados if isinstance(dados, dict) else {}
+
+
+def motivo_generico(args):
+    for campo in CAMPOS_COMANDO:
+        valor = args.get(campo)
+        if isinstance(valor, str) and valor:
+            return motivo_comando(valor)
+    for campo in CAMPOS_CAMINHO:
+        valor = args.get(campo)
+        if isinstance(valor, str) and valor:
+            if env_no_caminho(valor):
+                return "leitura de .env"
+            if segredo_no_texto(valor):
+                return SEGREDO_DOTNET
+    return None
+
+
+def _pergunta(m, quem):
+    return "Guarda do dev-ai-setup: %s. Confirme se o %s pode seguir." % (m, quem)
+
+
+def decidir_codex(entrada):
+    args = _argumentos(entrada.get("tool_input"))
+    # apply_patch traz o texto do patch em "command": .env citado no codigo nao e leitura
+    if entrada.get("tool_name") in ("apply_patch", "Edit", "Write"):
+        return None
+    if MARCA_CONFIRMADO in (args.get("command") or ""):
+        return None
+    m = motivo_generico(args)
+    if not m:
+        return None
+    return {"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": (
+            "Guarda do dev-ai-setup: %s. Pare e peca ao usuario, em texto, confirmacao para "
+            "este comando. So com o sim dele, repita o comando com o prefixo %s (bash: "
+            "'%s <comando>'; PowerShell: '$env:%s; <comando>'). Sem o sim, nao repita."
+            % (m, MARCA_CONFIRMADO, MARCA_CONFIRMADO, MARCA_CONFIRMADO))}}
+
+
+def decidir_cursor(entrada):
+    """beforeShellExecution (command) aceita ask; beforeReadFile (file_path) so allow/deny."""
+    if "command" in entrada:
+        m = motivo_comando(entrada.get("command") or "")
+        if not m:
+            return {"permission": "allow"}
+        return {"permission": "ask", "user_message": _pergunta(m, "Cursor"),
+                "agent_message": "A guarda pediu confirmacao ao usuario: %s." % m}
+    m = motivo_generico({"file_path": entrada.get("file_path")})
+    if not m:
+        return {"permission": "allow"}
+    return {"permission": "deny",
+            "user_message": "Guarda do dev-ai-setup: %s pela ferramenta de leitura." % m,
+            "agent_message": (
+                "Guarda do dev-ai-setup: %s. A leitura direta foi negada. Se precisar mesmo do "
+                "arquivo, leia pelo terminal (cat ou Get-Content): o comando pede confirmacao "
+                "ao usuario antes de rodar." % m)}
+
+
+def decidir_copilot(entrada):
+    args = _argumentos(entrada.get("toolArgs", entrada.get("tool_input")))
+    m = motivo_generico(args)
+    if not m:
+        return None
+    return {"permissionDecision": "ask", "permissionDecisionReason": _pergunta(m, "Copilot")}
+
+
+def decidir(entrada, ferramenta="claude"):
     """Saída do hook para a entrada, ou None quando a chamada passa sem pergunta."""
+    if ferramenta == "codex":
+        return decidir_codex(entrada)
+    if ferramenta == "cursor":
+        return decidir_cursor(entrada)
+    if ferramenta == "copilot":
+        return decidir_copilot(entrada)
     m = motivo(entrada)
     if not m:
         return None
@@ -225,7 +318,10 @@ def main():
         return
     # o pipe do PowerShell 5.1 manda BOM, que o json.loads recusa
     bruto = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
-    saida = decidir(json.loads(bruto) if bruto.strip() else {})
+    ferramenta = "claude"
+    if "--ferramenta" in sys.argv[1:-1]:
+        ferramenta = sys.argv[sys.argv.index("--ferramenta") + 1]
+    saida = decidir(json.loads(bruto) if bruto.strip() else {}, ferramenta)
     if saida:
         sys.stdout.write(json.dumps(saida, ensure_ascii=True))
 

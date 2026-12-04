@@ -374,6 +374,16 @@ ao usuário para digitar, um por vez:
 `copilot` esbarrar na política de scripts, troque por `copilot.cmd` (ver "Por que `.cmd`"
 na Parte 1). Sem a CLI, pule e avise.
 
+**Passo 8b. Plugin `dev-ai-kit`.** Mesma condição do Passo 8. Traz o `/demanda` e o agente
+`dev-ai-kit:qa` na versão publicada, no lugar das cópias dos Passos 4 e 5. Peça ao usuário
+para digitar, um por vez:
+`copilot plugin marketplace add <dono>/dev-ai-kit#v<versão>` e
+`copilot plugin install dev-ai-kit@dev-ai-kit`, com `<dono>` igual ao do `origin` do clone e
+`<versão>` igual ao `KIT_PLUGIN_VERSAO` do `instalar.py`. Se instalou e o Copilot é a única
+ferramenta da máquina (sem Codex nem Cursor, que leem a mesma pasta), apague
+`~/.agents/skills/demanda/` e `~/.copilot/agents/qa.agent.md`: a skill pessoal com o mesmo
+nome esconde a do plugin. Se falhou, as cópias ficam e valem como antes.
+
 **Passo 9. Registro da versão instalada.** Crie `~/.copilot/dev-ai-setup-manual.txt` com
 o commit do repositório (peça ao usuário o resultado de `git rev-parse --short HEAD` no
 clone), a data e o que foi pulado. É a base para a próxima atualização.

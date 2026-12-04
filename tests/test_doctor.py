@@ -716,7 +716,9 @@ class HooksDoctor(base.EdicaoNaMaquina):
         antes = _foto_arvore(self.tmp)
         itens = doctor.hooks(self.k, m)
         self.assertEqual(_foto_arvore(self.tmp), antes)
-        self.assertEqual(len(itens), 6)
+        # o PreToolUse do Codex fica de fora como o do Claude; a guarda do Cursor (shell e
+        # leitura) e o preToolUse do Copilot rodam
+        self.assertEqual(len(itens), 9)
         self.assertEqual([i for i in itens if i.nivel != "OK"], [])
 
     def test_cofre_dentro_de_outro_repositorio_e_falha(self):

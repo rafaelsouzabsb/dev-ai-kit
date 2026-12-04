@@ -25,7 +25,10 @@ USO
                   FALHA); com --rede, roda também o teste dos MCP
                   (--aplicar termina com o mesmo doctor; --rede vale nele também)
   python instalar.py --desligar=peca[,peca]   desliga sem desinstalar; --ligar= religa
-                  peças: segundo-cerebro, compactacao, orquestrador, superpowers, guarda
+                  peças: segundo-cerebro, compactacao, orquestrador, superpowers, guarda,
+                  plugin (o dev-ai-kit: /demanda, /resumo-sessao e o agente qa)
+  python instalar.py --aplicar --plugin-local   instala o plugin do próprio clone, sem tag,
+                  para provar uma mudança antes do --publicar
   python instalar.py --remover    desfaz a instalação (pergunta antes; o cofre fica)
   python instalar.py --gerar      regenera /demanda e qa a partir de fontes/
   python instalar.py --empacotar  zip para compartilhar, sem histórico nem dados pessoais
@@ -54,6 +57,7 @@ import time
 
 import extras as kit_extras
 import plataforma
+import plugin_kit
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser("~")
@@ -86,7 +90,7 @@ BLOCO_ORQ = re.compile(r"<!-- orquestrador:inicio -->.*?<!-- orquestrador:fim --
 PECAS_ARQ = os.path.join(CLAUDE, "dev-ai-setup-pecas.json")
 # identifica o handler da guarda no settings.json, para trocar e remover so o dele
 GUARDA_MARCA = "hooks/guarda/guarda.py"
-PECAS = ("segundo-cerebro", "compactacao", "orquestrador", "superpowers", "guarda")
+PECAS = ("segundo-cerebro", "compactacao", "orquestrador", "superpowers", "guarda", "plugin")
 
 CONFIG_PADRAO = {
     "pasta_indices": u"00 - ÍNDICES",
@@ -385,6 +389,7 @@ def maquina_somente_leitura(args):
         m["sc"] = bool(sc_do_estado())
     m["ferramentas"] = detectar(args)
     m["desligadas"] = ler_desligadas()
+    m["plugin_origem"] = plugin_kit.origem(sys.modules[__name__], args)
     m["forcar"] = False
     m["sim"] = False
     return m
@@ -530,13 +535,61 @@ def desrenderizar_simples(texto, m):
 
 # Arquivos gerados a partir de uma fonte unica, em fontes/. Trechos de uma ferramenta so
 # ficam entre <!-- claude --> ... <!-- /claude --> ou <!-- codex --> ... <!-- /codex -->.
+# A variante "+plugin" e a mesma, chamando o agente pelo nome que o plugin da a ele.
 FONTES = {
-    "fontes/demanda.md": {"claude": "claude/skills/demanda/SKILL.md",
-                          "agentes": "agentes/skills/demanda/SKILL.md"},
-    "fontes/qa.md": {"claude": "claude/agents/qa.md", "codex": "codex/agents/qa.toml",
-                     "cursor": "cursor/agents/qa.md", "copilot": "copilot/agents/qa.agent.md"},
+    "fontes/demanda.md": {"claude/skills/demanda/SKILL.md": "claude",
+                          "agentes/skills/demanda/SKILL.md": "agentes",
+                          "plugin/claude/skills/demanda/SKILL.md": "claude+plugin",
+                          # Codex nao carrega agente de plugin: o qa dele segue solto, sem prefixo
+                          "plugin/codex/skills/demanda/SKILL.md": "agentes",
+                          "plugin/copilot/skills/demanda/SKILL.md": "agentes+plugin"},
+    "fontes/qa.md": {"claude/agents/qa.md": "claude", "codex/agents/qa.toml": "codex",
+                     "cursor/agents/qa.md": "cursor", "copilot/agents/qa.agent.md": "copilot",
+                     "plugin/claude/agents/qa.md": "claude",
+                     "plugin/copilot/agents/qa.agent.md": "copilot"},
+    "claude/skills/resumo-sessao/SKILL.md": {
+        "plugin/claude/skills/resumo-sessao/SKILL.md": "claude"},
+    "agentes/skills/demanda/agents/openai.yaml": {
+        "plugin/codex/skills/demanda/agents/openai.yaml": "agentes"},
 }
-GERADOS = {destino for saidas in FONTES.values() for destino in saidas.values()}
+
+KIT_PLUGIN = "dev-ai-kit"
+KIT_PLUGIN_VERSAO = "1.0.0"
+KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
+KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
+
+
+def manifestos_do_plugin():
+    """Um manifesto por ferramenta; cada um aponta so para a variante dela em plugin/."""
+    base = {"name": KIT_PLUGIN, "version": KIT_PLUGIN_VERSAO, "description": KIT_PLUGIN_DESCRICAO}
+    return {
+        ".claude-plugin/plugin.json": dict(base, skills="./plugin/claude/skills/",
+                                           agents=["./plugin/claude/agents/qa.md"]),
+        # owner sem o login: o empacotamento recusa dado pessoal
+        ".claude-plugin/marketplace.json": {
+            "name": KIT_PLUGIN, "owner": {"name": KIT_PLUGIN},
+            "metadata": {"description": KIT_PLUGIN_DESCRICAO},
+            "plugins": [dict(base, source="./")]},
+        ".codex-plugin/plugin.json": dict(base, skills="./plugin/codex/skills/", hooks={}),
+        ".agents/plugins/marketplace.json": {
+            "name": KIT_PLUGIN, "interface": {"displayName": KIT_PLUGIN},
+            "plugins": [{"name": KIT_PLUGIN, "source": {"source": "url", "url": "./"},
+                         "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+                         "category": "Developer Tools"}]},
+        # sem este, o Copilot le o .claude-plugin e recebe a variante do Claude
+        ".github/plugin/plugin.json": dict(base, skills=["./plugin/copilot/skills/"],
+                                           agents=["./plugin/copilot/agents/"]),
+    }
+
+
+GERADOS = ({destino for saidas in FONTES.values() for destino in saidas}
+           | set(manifestos_do_plugin()))
+
+
+def fonte_de(rotulo):
+    if rotulo in manifestos_do_plugin():
+        return "manifestos_do_plugin() no instalar.py"
+    return [f for f, saidas in FONTES.items() if rotulo in saidas][0]
 
 
 def para_ferramenta(texto, ferramenta):
@@ -551,18 +604,30 @@ def para_ferramenta(texto, ferramenta):
     return "\n".join(saida)
 
 
+def variante(texto, alvo):
+    ferramenta, _, plugin = alvo.partition("+")
+    saida = para_ferramenta(texto, ferramenta)
+    if plugin:
+        saida = saida.replace("`qa`", "`%s:qa`" % KIT_PLUGIN)
+    return saida
+
+
 def gerar(gravar_arquivos):
     """Devolve os arquivos gerados que estao diferentes da fonte (e grava, se pedido)."""
-    desatualizados = []
+    esperados = {}
     for fonte, saidas in FONTES.items():
         texto = ler(os.path.join(REPO, fonte))
-        for ferramenta, destino in saidas.items():
-            novo = para_ferramenta(texto, ferramenta)
-            caminho = os.path.join(REPO, destino)
-            if not os.path.isfile(caminho) or ler(caminho) != novo:
-                desatualizados.append(destino)
-                if gravar_arquivos:
-                    gravar(caminho, novo)
+        for destino, alvo in saidas.items():
+            esperados[destino] = variante(texto, alvo)
+    for destino, conteudo in manifestos_do_plugin().items():
+        esperados[destino] = json.dumps(conteudo, indent=2, ensure_ascii=False) + "\n"
+    desatualizados = []
+    for destino, novo in esperados.items():
+        caminho = os.path.join(REPO, destino)
+        if not os.path.isfile(caminho) or ler(caminho) != novo:
+            desatualizados.append(destino)
+            if gravar_arquivos:
+                gravar(caminho, novo)
     return desatualizados
 
 
@@ -576,6 +641,9 @@ def mapa(m):
         # os scripts dos hooks servem a todas as ferramentas; o resto de claude/ so ao Claude
         if "segundo-cerebro" in d:
             if not m["sc"]:
+                continue
+        elif os.path.basename(d) == "guarda":
+            if not tem(m, "claude") and not guarda_fora_do_claude(m):
                 continue
         elif not tem(m, "claude"):
             continue
@@ -613,7 +681,30 @@ def mapa(m):
                 rel = os.path.relpath(origem, base)
                 pares.append((origem, os.path.join(destino_base, rel),
                               "%s/%s" % ("/".join(partes), rel.replace("\\", "/"))))
-    return pares
+    substituidos = substituidos_pelo_plugin(m)
+    return [par for par in pares if not par[2].startswith(substituidos)]
+
+
+def substituidos_pelo_plugin(m):
+    """Prefixos de rotulo das copias soltas que o plugin dev-ai-kit ja entrega nesta maquina.
+    Saem do mapa e, instaladas, viram orfas. Por ferramenta e so com o plugin dela lido do
+    disco: perder a /demanda e pior que te-la duas vezes."""
+    k = sys.modules[__name__]
+    no = {f: tem(m, f) and bool(plugin_kit.confirmado(k, f)) for f in ("claude", "codex", "copilot")}
+    # o Cursor importa os plugins do Claude, como no tirar_superpowers_cursor
+    no["cursor"] = tem(m, "cursor") and no["claude"]
+    prefixos = []
+    if no["claude"]:
+        prefixos += ["claude/skills/demanda/", "claude/skills/resumo-sessao/", "claude/agents/qa.md"]
+    # ~/.agents/skills e de tres ferramentas, e a skill pessoal esconde a do plugin no Copilot:
+    # sai quando todas as presentes tem o plugin. O qa do Codex fica: plugin dele nao traz agente.
+    leitoras = [f for f in ("codex", "copilot", "cursor") if tem(m, f)]
+    if leitoras and all(no[f] for f in leitoras):
+        prefixos.append("agentes/skills/demanda/")
+        # o qa solto do Copilot sai junto: enquanto a demanda solta valer, ela chama `qa`
+        if no["copilot"]:
+            prefixos.append("copilot/agents/qa.agent.md")
+    return tuple(prefixos)
 
 
 # ------------------------------------------------------------------ settings
@@ -676,6 +767,16 @@ def settings_mesclado(m):
         plugins["superpowers@superpowers-dev"] = False
     else:
         plugins.setdefault("superpowers@superpowers-dev", True)
+    # so depois de o Claude ter registrado essa origem: tag ainda nao publicada no
+    # settings.json vira erro em toda sessao
+    if m.get("plugin_origem") and (plugin_kit.estado_claude(sys.modules[__name__])[1]
+                                   == plugin_kit.fonte_claude(m["plugin_origem"])):
+        novo["extraKnownMarketplaces"][plugin_kit.MKT] = {
+            "source": plugin_kit.fonte_claude(m["plugin_origem"])}
+        if desligada(m, plugin_kit.PECA):
+            plugins[plugin_kit.ID] = False
+        else:
+            plugins.setdefault(plugin_kit.ID, True)
     # Sessao parada por 1 h com mais de 200K tokens era compactada sem estar cheia (medido
     # em 2026-11-22: de 202K a 687K numa janela de 1M). setdefault: quem religar na maquina fica.
     novo.setdefault("idleCompaction", False)
@@ -1126,7 +1227,7 @@ def comparar(m, mostrar_diff, silencioso=False):
             for linha in difflib.unified_diff(atual.splitlines(), novo.splitlines(),
                                               "instalado", "repositorio", lineterm="", n=1):
                 dizer("         " + linha)
-    if m["sc"] and usa_lancador(m):
+    if (m["sc"] or guarda_fora_do_claude(m)) and usa_lancador(m):
         lanc = lancador_texto()
         if not os.path.isfile(LANCADOR) or ler(LANCADOR) != lanc.replace("\r\n", "\n"):
             rotulo = "claude/hooks/segundo-cerebro/" + os.path.basename(LANCADOR)
@@ -1135,7 +1236,7 @@ def comparar(m, mostrar_diff, silencioso=False):
     hooks = codex_hooks_json(m)
     if hooks is not None:
         mudancas.append((None, CODEX_HOOKS, "codex/hooks.json", hooks))
-        dizer("  muda   ~/.codex/hooks.json (hooks do segundo cerebro)")
+        dizer("  muda   ~/.codex/hooks.json (hooks do kit)")
     for destino, rotulo, texto in configs_json(m) + hooks_cursor_copilot(m):
         mudancas.append((None, destino, rotulo, texto))
         dizer("  muda   %s" % rotulo)
@@ -1216,12 +1317,14 @@ def destino_do_rotulo(rotulo, m):
 
 
 def orfaos(m, instalados):
-    """(rotulo, destino) do que o kit instalou e a origem saiu do repo. So a origem ausente
-    conta: ferramenta nao detectada hoje ou cofre desligado nao tornam nada orfao."""
+    """(rotulo, destino) do que o kit instalou e a origem saiu do repo, ou que o plugin passou
+    a entregar. So isso conta: ferramenta nao detectada hoje ou cofre desligado nao tornam
+    nada orfao."""
     saida = []
+    substituidos = substituidos_pelo_plugin(m)
     for rotulo in sorted(instalados):
         origem = origem_do_rotulo(rotulo)
-        if origem is None or os.path.exists(origem):
+        if origem is None or (os.path.exists(origem) and not rotulo.startswith(substituidos)):
             continue
         if rotulo.startswith(("cofre/", "claude/hooks/segundo-cerebro/")) and not m["sc"]:
             continue
@@ -1240,14 +1343,16 @@ def tirar_pastas_vazias(destino):
 
 
 def tirar_orfaos(m, instalados):
+    substituidos = substituidos_pelo_plugin(m)
     for rotulo, destino in orfaos(m, instalados):
+        motivo = "o plugin dev-ai-kit entrega" if rotulo.startswith(substituidos) else "fora do repo"
         if assinatura(ler(destino)) != instalados[rotulo]:
-            print("  ficou  %s (fora do repo, editado na maquina)" % rotulo)
+            print("  ficou  %s (%s, editado na maquina)" % (rotulo, motivo))
             continue
         backup(destino, rotulo)
         os.remove(destino)
         del instalados[rotulo]
-        print("  saiu   %s (fora do repo)" % rotulo)
+        print("  saiu   %s (%s)" % (rotulo, motivo))
         tirar_pastas_vazias(destino)
 
 
@@ -1271,8 +1376,10 @@ def aplicar(m, args=None):
         instalar_superpowers_cursor(True)
     if tem(m, "copilot"):
         instalar_superpowers_copilot(True)
+    instalar_plugin_kit(m, True)
     # depois da instalacao, que pode religar o plugin
     ajustar_superpowers(m, True)
+    ajustar_plugin_kit(m, True)
     if m["sc"]:
         falta = esqueleto_cofre(m["cofre"], True)
         if falta:
@@ -1311,8 +1418,8 @@ def aplicar(m, args=None):
         if origem is not None:
             instalados[rotulo] = assinatura(novo)
         if rotulo == "codex/hooks.json":
-            aviso("o Codex so roda hook aprovado: abra o Codex e aprove os dois hooks")
-            print("         do segundo cerebro (tela de hooks, ou /hooks na CLI)")
+            aviso("o Codex so roda hook aprovado: abra o Codex e aprove os hooks do kit")
+            print("         (guarda e segundo cerebro; tela de hooks, ou /hooks na CLI)")
     tirar_orfaos(m, instalados)
     if settings_novo is not None:
         backup(SETTINGS, "settings.json")
@@ -1374,8 +1481,8 @@ def coletar(m):
         if texto == ler(origem):
             continue
         if rotulo in GERADOS:
-            fonte = [f for f, s in FONTES.items() if rotulo in s.values()][0]
-            print("  pulado %s: e gerado; leve a mudanca para %s e rode --gerar" % (rotulo, fonte))
+            print("  pulado %s: e gerado; leve a mudanca para %s e rode --gerar"
+                  % (rotulo, fonte_de(rotulo)))
             continue
         achados = vazamentos(texto, m)
         if achados and not m.get("forcar"):
@@ -1442,6 +1549,10 @@ def status(m):
         superpowers_versao() or "-", superpowers_codex_estado()[0] or "-",
         versao_plugin(superpowers_cursor_pasta()) or "-",
         versao_plugin(superpowers_copilot_pasta()) or "-", SUPERPOWERS_REF))
+    k = sys.modules[__name__]
+    print("  Plugin kit    : Claude %s, Codex %s, Copilot %s (fixado %s)" % tuple(
+        [plugin_kit.confirmado(k, f) or "-" for f in ("claude", "codex", "copilot")]
+        + [KIT_PLUGIN_REF]))
     print("  arquivos      : %d com assinatura" % len(est.get("instalados", {})))
     print("  desligadas    : %s" % (", ".join(sorted(m.get("desligadas") or ())) or "nenhuma"))
     for i, linha in enumerate(kit_extras.linhas_status(sys.modules[__name__], m)):
@@ -1716,9 +1827,31 @@ def autor_publico():
     return (login, "%s+%s@users.noreply.github.com" % (id_, login))
 
 
+CAMINHOS_DO_PLUGIN = ["plugin", ".claude-plugin", ".codex-plugin", ".agents/plugins",
+                      ".github/plugin"]
+
+
+def conteudo_do_plugin(git, ref=None):
+    """Arquivos do plugin como (modo, sha, caminho): os do indice, ou os do commit ref."""
+    if ref:
+        comando, campos = ["ls-tree", "-r", ref], (0, 2)
+    else:
+        comando, campos = ["ls-files", "-s"], (0, 1)
+    saida = subprocess.check_output(git + comando + ["--"] + CAMINHOS_DO_PLUGIN, timeout=120,
+                                    env=AMBIENTE_SUB).decode("utf-8", "replace")
+    arquivos = set()
+    for linha in saida.splitlines():
+        cabeca, _, caminho = linha.partition("\t")
+        partes = cabeca.split()
+        arquivos.add((partes[campos[0]], partes[campos[1]], caminho))
+    return arquivos
+
+
 def publicar(m, url=None, autor=None, testar=True):
     """Leva o pacote do ultimo commit para o repositorio publico: mesmas checagens do
-    --empacotar, espelho num clone temporario, um commit por versao e push."""
+    --empacotar, espelho num clone temporario, um commit por versao e push. O plugin vai
+    junto na tag v<KIT_PLUGIN_VERSAO>, que as maquinas instalam: tag existente com outro
+    conteudo de plugin e recusada, senao a maquina na tag antiga nunca recebe a mudanca."""
     import tempfile
     if not url:
         dono = dono_do_remoto()
@@ -1749,25 +1882,45 @@ def publicar(m, url=None, autor=None, testar=True):
         git = ["git", "-C", clone, "-c", "user.name=" + autor[0], "-c", "user.email=" + autor[1]]
         subprocess.run(git + ["add", "-A"], check=True, capture_output=True, timeout=120,
                        env=AMBIENTE_SUB)
-        if not subprocess.check_output(git + ["status", "--porcelain"], timeout=120,
-                                       env=AMBIENTE_SUB).strip():
+        tag = KIT_PLUGIN_REF
+        tem_tag = subprocess.run(git + ["rev-parse", "-q", "--verify", "refs/tags/" + tag],
+                                 capture_output=True, timeout=60, env=AMBIENTE_SUB).returncode == 0
+        if tem_tag and conteudo_do_plugin(git, tag) != conteudo_do_plugin(git):
+            falha("o plugin mudou desde a tag %s; suba KIT_PLUGIN_VERSAO no instalar.py, rode"
+                  " --gerar e commite antes de publicar" % tag)
+            return 1
+        sem_mudanca = not subprocess.check_output(git + ["status", "--porcelain"], timeout=120,
+                                                  env=AMBIENTE_SUB).strip()
+        if sem_mudanca and tem_tag:
             print("  ok     %s ja tem o conteudo do commit %s; nada a publicar" % (url, commit))
             return 0
-        print(subprocess.check_output(git + ["diff", "--cached", "--stat"], timeout=120,
-                                      env=AMBIENTE_SUB).decode("utf-8", "replace").rstrip())
+        if sem_mudanca:
+            print("  %s ja tem o conteudo do commit %s; falta a tag %s" % (url, commit, tag))
+        else:
+            print(subprocess.check_output(git + ["diff", "--cached", "--stat"], timeout=120,
+                                          env=AMBIENTE_SUB).decode("utf-8", "replace").rstrip())
         print("  autor  %s <%s>, %d termos pessoais verificados" % (autor[0], autor[1], len(termos)))
+        print("  plugin %s" % (("tag %s mantida" % tag) if tem_tag else ("tag %s nova" % tag)))
         if not (m.get("sim") or sim("Publicar em %s?" % url, False)):
             print("Nada foi publicado.")
             return 0
-        subprocess.run(git + ["commit", "-q", "-m", "Versao gerada do commit %s do kit" % commit],
-                       check=True, capture_output=True, timeout=120, env=AMBIENTE_SUB)
-        r = subprocess.run(git + ["push", "-q", "origin", "HEAD:main"], capture_output=True,
+        if not sem_mudanca:
+            subprocess.run(git + ["commit", "-q", "-m", "Versao gerada do commit %s do kit" % commit],
+                           check=True, capture_output=True, timeout=120, env=AMBIENTE_SUB)
+        refs = ["HEAD:main"]
+        if not tem_tag:
+            subprocess.run(git + ["tag", tag], check=True, capture_output=True, timeout=60,
+                           env=AMBIENTE_SUB)
+            refs.append("refs/tags/" + tag)
+        # atomico: a tag nao chega ao remoto sem o commit dela, nem o commit sem a tag
+        r = subprocess.run(git + ["push", "-q", "--atomic", "origin"] + refs, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=300,
                            env=AMBIENTE_SUB)
         if r.returncode != 0:
             falha("o push falhou:\n%s" % r.stderr.strip())
             return 1
-        print("  ok     publicado em %s (commit %s do kit)" % (url, commit))
+        print("  ok     publicado em %s (commit %s do kit%s)"
+              % (url, commit, "" if tem_tag else ", tag " + tag))
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1813,7 +1966,8 @@ def remover(m):
             grupos = []
             for g in hooks[evento]:
                 resto = [h for h in g.get("hooks", []) if "segundo-cerebro" not in json.dumps(h)
-                         and GUARDA_MARCA not in json.dumps(h)]
+                         and GUARDA_MARCA not in json.dumps(h)
+                         and MARCA_GUARDA_EXTERNA not in json.dumps(h)]
                 if resto:
                     grupos.append(dict(g, hooks=resto))
             if grupos:
@@ -1832,13 +1986,15 @@ def remover(m):
         if dados is not None:
             hooks = dados.get("hooks", {})
             for evento in list(hooks):
-                hooks[evento] = [h for h in hooks[evento] if "segundo-cerebro" not in json.dumps(h)]
+                hooks[evento] = [h for h in hooks[evento] if "segundo-cerebro" not in json.dumps(h)
+                                 and MARCA_GUARDA_EXTERNA not in json.dumps(h)]
                 if not hooks[evento]:
                     del hooks[evento]
             backup(cursor_hooks, "cursor/hooks.json")
             gravar(cursor_hooks, json.dumps(dados, ensure_ascii=False, indent=2) + "\n")
-            print("  saiu   hooks do segundo cerebro de cursor/hooks.json")
-    for arq in (LANCADOR, ESTADO, os.path.join(COPILOT, "hooks", "segundo-cerebro.json")):
+            print("  saiu   hooks do kit de cursor/hooks.json")
+    for arq in (LANCADOR, ESTADO, os.path.join(COPILOT, "hooks", "segundo-cerebro.json"),
+                os.path.join(COPILOT, "hooks", "guarda.json")):
         if os.path.isfile(arq):
             backup(arq, os.path.basename(arq))
             os.remove(arq)
@@ -1852,12 +2008,21 @@ def lancador_texto():
     return plataforma.texto_lancador(python_exe())
 
 
-def codex_hooks_json(m):
-    """hooks.json do Codex com SessionStart e Stop do segundo cerebro, ou None se em dia.
+def guarda_fora_do_claude(m):
+    return any(tem(m, f) for f in ("codex", "cursor", "copilot"))
 
-    Preserva hooks de terceiros; troca so os handlers que apontam para segundo-cerebro.
+
+# o lancador roda o script relativo a pasta dele (hooks/segundo-cerebro)
+SCRIPT_GUARDA = "../guarda/guarda.py"
+MARCA_GUARDA_EXTERNA = "guarda/guarda.py"
+
+
+def codex_hooks_json(m):
+    """hooks.json do Codex com SessionStart e Stop do segundo cerebro e a guarda no
+    PreToolUse, ou None se em dia. Preserva hooks de terceiros; troca so os do kit.
+    A guarda entra mesmo com a peca desligada: o guarda.py le o estado a cada chamada.
     """
-    if not m["sc"] or not tem(m, "codex"):
+    if not tem(m, "codex"):
         return None
     atual = ler(CODEX_HOOKS) if os.path.isfile(CODEX_HOOKS) else None
     try:
@@ -1870,14 +2035,19 @@ def codex_hooks_json(m):
         return '"%s"' % p if " " in p else p
 
     hooks = dados.setdefault("hooks", {})
-    for evento, script, extra in (
+    entradas = [("PreToolUse", SCRIPT_GUARDA + " --ferramenta codex",
+                 {"timeout": 10, "statusMessage": "Guarda do dev-ai-setup..."})]
+    if m["sc"]:
+        entradas += [
             ("SessionStart", "codex_session_start.py",
              {"timeout": 20, "statusMessage": "Lendo o segundo cerebro...",
               "additionalContextLimit": 9000}),
             ("Stop", "codex_stop.py",
-             {"timeout": 30, "statusMessage": "Verificando registro no segundo cerebro..."})):
+             {"timeout": 30, "statusMessage": "Verificando registro no segundo cerebro..."})]
+    for evento, script, extra in entradas:
+        marca = MARCA_GUARDA_EXTERNA if evento == "PreToolUse" else "segundo-cerebro"
         grupos = [g for g in hooks.get(evento, [])
-                  if not any("segundo-cerebro" in json.dumps(h) for h in g.get("hooks", []))]
+                  if not any(marca in json.dumps(h) for h in g.get("hooks", []))]
         # no Windows o hook chama o executar.cmd, que guarda o caminho do Python. Assim a
         # definicao do hook nao muda quando o Python muda, e o Codex nao pede nova aprovacao.
         handler = {"type": "command",
@@ -1906,28 +2076,37 @@ def comando_ps(script):
 def comando_sh(script):
     if os.name != "nt":
         return '"%s" %s' % (LANCADOR, script)
-    return 'python3 "%s"' % os.path.join(HOOKDIR, script).replace("\\", "/")
+    script, _, args = script.partition(" ")
+    caminho = os.path.normpath(os.path.join(HOOKDIR, script)).replace("\\", "/")
+    return ('python3 "%s" %s' % (caminho, args)).rstrip()
 
 
 def hooks_cursor_copilot(m):
-    """(destino, rotulo, texto) dos hooks do segundo cerebro no Cursor e no Copilot.
+    """(destino, rotulo, texto) dos hooks do kit (guarda e segundo cerebro) no Cursor e
+    no Copilot.
 
-    No Cursor, mescla em ~/.cursor/hooks.json e troca so as entradas do segundo cerebro.
-    No Copilot, o arquivo ~/.copilot/hooks/segundo-cerebro.json e todo do kit.
+    No Cursor, mescla em ~/.cursor/hooks.json e troca so as entradas do kit.
+    No Copilot, ~/.copilot/hooks/guarda.json e segundo-cerebro.json sao todos do kit.
     """
-    if not m["sc"]:
-        return []
     cmd = comando_ps if os.name == "nt" else comando_sh
     saida = []
+    guarda = SCRIPT_GUARDA + " --ferramenta "
     if tem(m, "cursor"):
         def alterar(d):
             d["version"] = d.get("version") or 1
             hooks = d.setdefault("hooks", {})
-            for evento, script, extra in (
+            # o beforeReadFile so aceita allow/deny; o shell aceita ask
+            entradas = [("beforeShellExecution", guarda + "cursor", {"timeout": 10}),
+                        ("beforeReadFile", guarda + "cursor", {"timeout": 10})]
+            if m["sc"]:
+                entradas += [
                     ("sessionStart", "cursor_session_start.py", {"timeout": 20}),
                     # um followup so: o mesmo trabalho nao e cobrado duas vezes
-                    ("stop", "cursor_stop.py", {"timeout": 30, "loop_limit": 1})):
-                resto = [h for h in hooks.get(evento, []) if "segundo-cerebro" not in json.dumps(h)]
+                    ("stop", "cursor_stop.py", {"timeout": 30, "loop_limit": 1})]
+            for evento, script, extra in entradas:
+                marca = MARCA_GUARDA_EXTERNA if script.startswith(SCRIPT_GUARDA) \
+                    else "segundo-cerebro"
+                resto = [h for h in hooks.get(evento, []) if marca not in json.dumps(h)]
                 hooks[evento] = resto + [dict({"command": cmd(script)}, **extra)]
         destino = os.path.join(CURSOR, "hooks.json")
         texto = mesclar_json(destino, alterar)
@@ -1937,13 +2116,16 @@ def hooks_cursor_copilot(m):
         def handler(script, tempo):
             return {"type": "command", "bash": comando_sh(script),
                     "powershell": comando_ps(script), "timeoutSec": tempo}
-        dados = {"version": 1, "hooks": {
-            "sessionStart": [handler("copilot_session_start.py", 20)],
-            "agentStop": [handler("copilot_stop.py", 30)]}}
-        destino = os.path.join(COPILOT, "hooks", "segundo-cerebro.json")
-        texto = json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
-        if not os.path.isfile(destino) or ler(destino) != texto:
-            saida.append((destino, "copilot/hooks/segundo-cerebro.json", texto))
+        arquivos = [("guarda.json", {"preToolUse": [handler(guarda + "copilot", 10)]})]
+        if m["sc"]:
+            arquivos.append(("segundo-cerebro.json", {
+                "sessionStart": [handler("copilot_session_start.py", 20)],
+                "agentStop": [handler("copilot_stop.py", 30)]}))
+        for nome, hooks in arquivos:
+            destino = os.path.join(COPILOT, "hooks", nome)
+            texto = json.dumps({"version": 1, "hooks": hooks}, ensure_ascii=False, indent=2) + "\n"
+            if not os.path.isfile(destino) or ler(destino) != texto:
+                saida.append((destino, "copilot/hooks/" + nome, texto))
     return saida
 
 
@@ -2082,28 +2264,41 @@ def copilot_exe():
     return None
 
 
-CODEX_SP = re.compile(r'(\[plugins\."superpowers@superpowers-dev"\][^\[]*?^enabled\s*=\s*)(true|false)',
-                      re.M | re.S)
-
-
-def codex_toml_superpowers(texto, ligado):
-    """config.toml com o Superpowers ligado ou desligado, ou None se nada muda. A CLI do
-    Codex nao tem plugin disable; o app grava o enabled nesta secao."""
+def codex_toml_plugin(texto, ident, ligado):
+    """config.toml com o plugin ligado ou desligado, ou None se nada muda. A CLI do Codex
+    nao tem plugin disable; o app grava o enabled na secao do plugin."""
     valor = "true" if ligado else "false"
-    achado = CODEX_SP.search(texto)
+    achado = re.search(r'(\[plugins\."%s"\][^\[]*?^enabled\s*=\s*)(true|false)' % re.escape(ident),
+                       texto, re.M | re.S)
     if not achado or achado.group(2) == valor:
         return None
     return texto[:achado.start(2)] + valor + texto[achado.end(2):]
 
 
-def copilot_superpowers_ligado(exe):
+def codex_toml_superpowers(texto, ligado):
+    return codex_toml_plugin(texto, "superpowers@superpowers-dev", ligado)
+
+
+def copilot_plugin_ligado(exe, ident):
     """True/False pelo `copilot plugin list`, ou None se o plugin nao aparece."""
     r = subprocess.run([exe, "plugin", "list"], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=120, env=AMBIENTE_SUB)
     for linha in (r.stdout or "").splitlines():
-        if "superpowers@superpowers-dev" in linha:
+        if ident in linha:
             return "[disabled]" not in linha
     return None
+
+
+def copilot_superpowers_ligado(exe):
+    return copilot_plugin_ligado(exe, "superpowers@superpowers-dev")
+
+
+def instalar_plugin_kit(m, aplicar):
+    return plugin_kit.instalar(sys.modules[__name__], m, aplicar)
+
+
+def ajustar_plugin_kit(m, aplicar, religar=False):
+    return plugin_kit.ajustar(sys.modules[__name__], m, aplicar, religar)
 
 
 def ajustar_superpowers(m, aplicar, religar=False):
@@ -2664,6 +2859,16 @@ def alternar_pecas(m, ligar, valor):
                 gravar(SETTINGS, texto)
                 print("  muda   ~/.claude/settings.json (enabledPlugins)")
         ajustar_superpowers(m, True, religar=ligar)
+    if plugin_kit.PECA in mudou:
+        if tem(m, "claude") and os.path.isfile(SETTINGS):
+            def alterar(d):
+                d.setdefault("enabledPlugins", {})[plugin_kit.ID] = ligar
+            texto = mesclar_json(SETTINGS, alterar, False)
+            if texto is not None:
+                backup(SETTINGS, "settings.json")
+                gravar(SETTINGS, texto)
+                print("  muda   ~/.claude/settings.json (enabledPlugins)")
+        ajustar_plugin_kit(m, True, religar=ligar)
     for ident in sorted(mudou & set(ids_extras)):
         if ligar:
             kit_extras.religar_extra(sys.modules[__name__], m, ident)
@@ -2690,7 +2895,7 @@ def alternar_pecas(m, ligar, valor):
 
 OPCOES = {"--aplicar", "--diff", "--status", "--remover", "--coletar", "--gerar",
           "--com-cofre", "--sem-cofre", "--forcar", "--sim", "--testar-mcp",
-          "--empacotar", "--publicar", "--publicar-web", "--doctor", "--rede",
+          "--empacotar", "--publicar", "--publicar-web", "--plugin-local", "--doctor", "--rede",
           "--sem-extras"}
 OPCOES_VALOR = {"--ferramentas=", "--cliente=", "--niveis=", "--ligar=", "--desligar=", "--extras="}
 
@@ -2743,6 +2948,7 @@ def _principal(args):
         return doctor.imprimir(doctor.rodar(sys.modules[__name__], maquina_somente_leitura(args),
                                             rede="--rede" in args))
     m = maquina(args)
+    m["plugin_origem"] = plugin_kit.origem(sys.modules[__name__], args)
     m["forcar"] = "--forcar" in args
     m["sim"] = "--sim" in args
     print("ferramentas: %s" % ", ".join(
@@ -2805,6 +3011,8 @@ def _principal(args):
     if tem(m, "copilot"):
         extras = instalar_superpowers_copilot(False) or extras
     extras = ajustar_superpowers(m, False) or extras
+    extras = instalar_plugin_kit(m, False) or extras
+    extras = ajustar_plugin_kit(m, False) or extras
     extras = kit_extras.instalar_extras(sys.modules[__name__], m, False) or extras
     faltam = kit_extras.sem_escolha(sys.modules[__name__], m)
     if faltam:

@@ -31,6 +31,12 @@ PASTAS_FORA = {PASTA_INDICES, u"_SISTEMA", u".obsidian", u".git", u".trash"}
 CATEGORIAS = {PASTA_INDICES, u"01 - PADRÕES", u"02 - DECISÕES", u"03 - PREFERÊNCIAS",
               u"04 - PROJETOS", u"05 - STACK", u"06 - APRENDIZADOS"}
 PASTAS_COM_VERSAO = (u"01 - PADRÕES", u"05 - STACK")
+# Notas que o SessionStart ranqueia pela stack do repositorio e que nascem `cliente`
+PASTAS_TECNICAS = (u"01 - PADRÕES", u"05 - STACK", u"06 - APRENDIZADOS")
+# ferramental da maquina nasce global sem aprovacao (PROTOCOLO, escopo)
+STACK_UNIVERSAL = {"qualquer", "n/a", "git", "windows", "claude-code", "superpowers", "codex",
+                   "copilot", "cursor", "obsidian", "mcp"}
+PROMOCAO = re.compile(r"promo[vç]", re.I)
 PASTA_PROJETOS = u"04 - PROJETOS"
 PASTAS_IGNORADAS_REPO = {"node_modules", ".git", "bin", "obj", "dist", "wwwroot", "lib",
                          "packages", ".angular", ".vs", "TestResults"}
@@ -253,7 +259,9 @@ def curar(cofre, clientes=None):
     existentes = nomes_existentes(cofre)
     local = Localizador(cofre, clientes)
     achados = {"defasadas": [], "campos": [], "links": [], "fora_indice": [], "pastas_fora": [],
-               "sem_repo": set(), "total": 0}
+               "sem_repo": set(), "total": 0, "sem_stack": [], "global_sem_promocao": [],
+               "duplicadas": []}
+    vistos = {}
     repos = {}
     achados["pastas_fora"] = sorted(
         d for d in os.listdir(cofre)
@@ -265,6 +273,17 @@ def curar(cofre, clientes=None):
         pasta_topo = os.path.relpath(caminho, cofre).split(os.sep)[0]
         texto = ler(caminho)
         fm = frontmatter(texto)
+
+        vistos.setdefault(nome.lower(), []).append(pasta_topo)
+        if pasta_topo in PASTAS_TECNICAS:
+            stack = [t.lower() for t in lista(fm.get("stack"))]
+            if not stack:
+                achados["sem_stack"].append(nome)
+            tecnica = stack and not set(stack) <= STACK_UNIVERSAL
+            historico = texto.split(u"## Hist", 1)[1] if u"## Hist" in texto else u""
+            if tecnica and fm.get("escopo", "").strip() == "global" and \
+                    not PROMOCAO.search(historico):
+                achados["global_sem_promocao"].append((nome, u", ".join(stack)))
 
         if u"[[%s" % nome not in indices:
             achados["fora_indice"].append(nome)
@@ -301,6 +320,8 @@ def curar(cofre, clientes=None):
             problema = defasagem(afirmado, repos[pasta])
             if problema:
                 achados["defasadas"].append((nome, projeto, versao.strip("\""), problema))
+    achados["duplicadas"] = sorted((n, u", ".join(sorted(p))) for n, p in vistos.items()
+                                   if len(p) > 1)
     return achados
 
 
@@ -336,6 +357,17 @@ def relatorio(achados, quando=None):
           lambda i: u"- `%s`" % i,
           u"Nota nessa pasta não é indexada nem injetada. Costuma ser variação de acento de "
           u"uma categoria (`01 - PADROES` ao lado de `01 - PADRÕES`).")
+    secao(u"Mesmo título em duas pastas", achados.get("duplicadas", []),
+          lambda i: u"- **%s**: %s" % i,
+          u"O hook indexa pelo título: só uma das duas chega ao contexto. Funda ou renomeie.")
+    secao(u"Nota técnica global sem promoção registrada", achados.get("global_sem_promocao", []),
+          lambda i: u"- **%s** (stack: %s)" % i,
+          u"Padrão técnico nasce `cliente` e só vira `global` com aprovação registrada no "
+          u"`## Histórico`. Confirme a promoção ou volte o escopo para o cliente.")
+    secao(u"Nota técnica sem stack", achados.get("sem_stack", []),
+          lambda i: u"- %s" % i,
+          u"Sem `stack:`, o início da sessão não consegue pôr a nota à frente no repositório "
+          u"da mesma stack nem recuá-la nos outros. Use `qualquer` quando valer em todos.")
     if achados["sem_repo"]:
         linhas.append(u"_Projetos sem pasta localizada (versão não conferida): %s._"
                       % u", ".join(sorted(achados["sem_repo"])))

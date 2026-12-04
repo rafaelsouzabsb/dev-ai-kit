@@ -429,6 +429,50 @@ def superpowers(k, m):
     return itens
 
 
+def plugin(k, m):
+    """Plugin dev-ai-kit na origem pedida em cada ferramenta, e copia solta editada que ficou
+    ao lado dele (duas /demanda)."""
+    pk = k.plugin_kit
+    o = m.get("plugin_origem")
+    if not o:
+        return [_ok("plugin", "dev-ai-kit", "sem remoto no GitHub: valem as copias soltas")]
+    if k.desligada(m, pk.PECA):
+        return [_ok("plugin", "dev-ai-kit", "desligado (--ligar=plugin religa)")]
+    itens = []
+    corrigir = "rode " + _aplicar_cmd(k) + (" --plugin-local" if o["tipo"] == "local" else "")
+    for f in ("claude", "codex", "copilot"):
+        if not k.tem(m, f) or (f == "codex" and not os.path.isdir(k.CODEX)):
+            continue
+        versao = pk.confirmado(k, f)
+        # do clone local a versao nao muda entre testes: basta estar instalado
+        if versao if o["tipo"] == "local" else pk.em_dia(o, k, f):
+            itens.append(_ok("plugin", f, "%s (%s)" % (versao, pk.descrever(o))))
+        else:
+            itens.append(_falha("plugin", f, "%s, esperado %s" % (versao or "nao instalado",
+                                                                  pk.descrever(o)), corrigir))
+    if k.tem(m, "cursor"):
+        if k.tem(m, "claude") and pk.confirmado(k, "claude"):
+            itens.append(_ok("plugin", "cursor", "importa o do Claude"))
+        else:
+            itens.append(_ok("plugin", "cursor", "copias soltas (sem o plugin do Claude)"))
+    substituidos = k.substituidos_pelo_plugin(m)
+    instalados = k.ler_estado().get("instalados", {})
+    editadas, pendentes = [], []
+    for r in sorted(instalados):
+        destino = k.destino_do_rotulo(r, m) if r.startswith(substituidos) else None
+        if destino and os.path.isfile(destino):
+            mexida = k.assinatura(k.ler(destino)) != instalados[r]
+            (editadas if mexida else pendentes).append(r)
+    if editadas:
+        itens.append(_aviso("plugin", "copia solta", "editada na maquina, convive com o plugin: %s"
+                            % ", ".join(editadas),
+                            "leve a mudanca para fontes/ e apague a copia solta"))
+    if pendentes:
+        itens.append(_aviso("plugin", "copia solta", "ainda nao tirada: %s" % ", ".join(pendentes),
+                            "rode " + _aplicar_cmd(k)))
+    return itens
+
+
 def mcp(k, m, rede=False):
     itens = []
     corrigir = "rode " + _aplicar_cmd(k)
@@ -515,8 +559,15 @@ def _payload(ferramenta, evento, matcher, cwd, transcript):
                  "hook_event_name": evento}
         if evento == "stop":
             base_.update(status="completed", loop_count=0)
+        elif evento == "beforeShellExecution":
+            base_.update(command="git status", cwd=cwd)
+        elif evento == "beforeReadFile":
+            base_.update(file_path=os.path.join(cwd or ".", "README.md"), content="")
         return base_
     if ferramenta == "copilot":
+        if evento == "preToolUse":
+            return {"sessionId": sid, "cwd": cwd, "toolName": "bash",
+                    "toolArgs": json.dumps({"command": "git status"})}
         return dict({"sessionId": sid, "cwd": cwd},
                     **({"stop_hook_active": False} if evento == "agentStop" else {"source": "new"}))
     dados = {"session_id": sid, "cwd": cwd, "hook_event_name": evento,
@@ -542,6 +593,8 @@ def _arquivos_de_hooks(k, m):
             ("codex", k.CODEX_HOOKS, "commandWindows" if win else "command"),
             ("cursor", os.path.join(k.CURSOR, "hooks.json"), "command"),
             ("copilot", os.path.join(k.COPILOT, "hooks", "segundo-cerebro.json"),
+             "powershell" if win else "bash"),
+            ("copilot", os.path.join(k.COPILOT, "hooks", "guarda.json"),
              "powershell" if win else "bash")):
         if k.tem(m, ferr) and os.path.isfile(caminho):
             yield ferr, caminho, chave
@@ -979,7 +1032,7 @@ def _rea(k, extra, entrada):
 
 # (nome, funcao, recebe rede?). Tarefas novas acrescentam aqui.
 GRUPOS = [("base", base, False), ("instalacao", instalacao, False), ("clis", clis, False),
-          ("superpowers", superpowers, False), ("mcp", mcp, True),
+          ("superpowers", superpowers, False), ("plugin", plugin, False), ("mcp", mcp, True),
           ("hooks", hooks, False), ("guarda", guarda, False), ("cofre", cofre, False),
           ("extras", extras, False)]
 

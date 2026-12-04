@@ -212,5 +212,14 @@ mais os fluxos vizinhos.
 - O registro no segundo cérebro segue o protocolo de sempre.
 <!-- /claude -->
 <!-- agentes -->
-- O registro no segundo cérebro segue o protocolo das instruções globais.
+- **Registrar no segundo cérebro é a última ação, antes do relatório, e não é opcional.**
+  Nesta ferramenta o hook que cobra o registro pode não estar ativo, então ninguém vai
+  lembrar depois. Pergunte-se o que esta demanda ensinou que vale em outra: padrão que
+  funcionou ou foi rejeitado, decisão com o porquê, preferência do usuário, armadilha da
+  stack. Para cada item, siga o protocolo das instruções globais: procure no índice da
+  categoria, atualize a nota existente ou crie uma nova com o frontmatter completo, e
+  atualize a linha no índice. Atualize também a nota do projeto em `04 - PROJETOS/` com o
+  estado da entrega.
+- No relatório, uma linha "Cofre:" com as notas criadas ou atualizadas, ou "nada de valor
+  duradouro" quando a demanda não ensinou nada novo. Não invente registro.
 <!-- /agentes -->

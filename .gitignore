@@ -2,3 +2,4 @@ maquina.json
 __pycache__/
 dist/
 claude/hooks/guarda/state/
+claude/hooks/segundo-cerebro/state/

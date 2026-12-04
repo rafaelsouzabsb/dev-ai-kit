@@ -65,7 +65,7 @@ _SISTEMA/            PROTOCOLO.md e TEMPLATES/
 | Lição que serve para outros projetos | `06 - APRENDIZADOS/` |
 
 Depois de escrever ou atualizar, **atualizar a linha no índice da categoria**
-(`- [[Nota]] — resumo (projetos: x, y)`). A linha é **uma frase, até ~120
+(`- [[Nota]] — resumo (projetos: x, y)`). A linha é **uma frase, com resumo de até ~120
 caracteres**: caso novo, corolário e detalhe vão no corpo da nota. O que passa do
 limite é cortado na leitura automática do Claude Code.
 

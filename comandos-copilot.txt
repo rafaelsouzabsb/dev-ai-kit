@@ -54,6 +54,15 @@ $x = [System.Net.WebRequest]::GetSystemWebProxy().GetProxy("https://registry.npm
 # Instala o Superpowers na versao do instalar.py (rode dentro da pasta do repositorio)
 $r = (Select-String -Path .\instalar.py -Pattern '^SUPERPOWERS_REF = "([^"]+)"').Matches[0].Groups[1].Value; $cp = Get-Command copilot.exe, copilot.cmd -All -ErrorAction SilentlyContinue | Where-Object Source -notmatch "copilot-shim" | Select-Object -First 1; if (-not $cp) { "CLI do Copilot ausente: pule este passo" } else { & $cp.Source plugin marketplace add "obra/superpowers#$r"; & $cp.Source plugin install superpowers@superpowers-dev }
 
+=== PASSO 8b. PLUGIN DEV-AI-KIT (so com a CLI do Copilot) ===
+
+# Instala o plugin dev-ai-kit na versao do instalar.py (rode dentro da pasta do repositorio)
+$v = (Select-String -Path .\instalar.py -Pattern '^KIT_PLUGIN_VERSAO = "([^"]+)"').Matches[0].Groups[1].Value; $o = (git remote get-url origin) -replace '^.*[:/]([^/:]+)/[^/]+?(\.git)?$', '$1'; $cp = Get-Command copilot.exe, copilot.cmd -All -ErrorAction SilentlyContinue | Where-Object Source -notmatch "copilot-shim" | Select-Object -First 1; if (-not $cp) { "CLI do Copilot ausente: pule este passo" } else { & $cp.Source plugin marketplace add "$o/dev-ai-kit#v$v"; & $cp.Source plugin install dev-ai-kit@dev-ai-kit }
+
+# Com o plugin instalado e o Copilot como UNICA ferramenta (sem Codex nem Cursor), tira as
+# copias soltas: a skill pessoal esconde a do plugin. Com Codex ou Cursor, deixe-as.
+Remove-Item -Recurse -Force "$env:USERPROFILE\.agents\skills\demanda", "$env:USERPROFILE\.copilot\agents\qa.agent.md" -ErrorAction SilentlyContinue
+
 === PYTHON E OBSIDIAN (para o segundo cerebro e as atualizacoes pelo instalar.py) ===
 Antes, veja se a empresa oferece os dois no Portal da Empresa ou no Software Center:
 instalado por la, pule as linhas de instalacao abaixo.

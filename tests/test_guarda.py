@@ -244,5 +244,47 @@ class EntradaQuebrada(unittest.TestCase):
                     f.write(antes)
 
 
+def _rodar(entrada, ferramenta):
+    r = subprocess.run([sys.executable, SCRIPT, "--ferramenta", ferramenta],
+                       input=json.dumps(entrada).encode("utf-8"), capture_output=True, timeout=30)
+    return json.loads(r.stdout) if r.stdout.strip() else None
+
+
+class OutrasFerramentas(unittest.TestCase):
+
+    def test_codex_nega_com_instrucao_e_libera_com_a_marca(self):
+        e = {"tool_name": "Bash", "tool_input": {"command": "git push --force"}}
+        saida = _rodar(e, "codex")["hookSpecificOutput"]
+        self.assertEqual(saida["permissionDecision"], "deny")
+        self.assertIn(guarda.MARCA_CONFIRMADO, saida["permissionDecisionReason"])
+        for cmd in ("GUARDA_CONFIRMADO=1 git push --force",
+                    "$env:GUARDA_CONFIRMADO=1; git push --force"):
+            self.assertIsNone(_rodar({"tool_name": "Bash", "tool_input": {"command": cmd}}, "codex"))
+        self.assertIsNone(_rodar({"tool_name": "Bash", "tool_input": {"command": "git status"}},
+                                 "codex"))
+
+    def test_codex_nao_trata_patch_como_comando(self):
+        e = {"tool_name": "apply_patch", "tool_input": {"command": "*** cat .env"}}
+        self.assertIsNone(_rodar(e, "codex"))
+
+    def test_cursor_pergunta_no_shell_e_nega_leitura_de_env(self):
+        self.assertEqual(_rodar({"command": "dotnet ef database update"}, "cursor")["permission"],
+                         "ask")
+        self.assertEqual(_rodar({"command": "git status"}, "cursor"), {"permission": "allow"})
+        lido = _rodar({"file_path": "C:/app/.env", "content": "X=1"}, "cursor")
+        self.assertEqual(lido["permission"], "deny")
+        self.assertIn("terminal", lido["agent_message"])
+        self.assertEqual(_rodar({"file_path": "C:/app/.env.example"}, "cursor"),
+                         {"permission": "allow"})
+
+    def test_copilot_pergunta_com_args_em_texto_ou_objeto(self):
+        for args in (json.dumps({"command": "git reset --hard"}), {"command": "git reset --hard"}):
+            saida = _rodar({"toolName": "bash", "toolArgs": args}, "copilot")
+            self.assertEqual(saida["permissionDecision"], "ask")
+        saida = _rodar({"toolName": "view", "toolArgs": {"path": "/app/.env"}}, "copilot")
+        self.assertEqual(saida["permissionDecision"], "ask")
+        self.assertIsNone(_rodar({"toolName": "bash", "toolArgs": {"command": "ls"}}, "copilot"))
+
+
 if __name__ == "__main__":
     unittest.main()

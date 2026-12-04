@@ -369,6 +369,15 @@ class OpcoesEQuadro(_Principal):
         self.assertIn("--aplicr", erro.getvalue())
         self.assertIn("--aplicar", erro.getvalue())
 
+    def test_toda_opcao_da_tabela_do_readme_e_aceita(self):
+        import re
+        texto = instalar.ler(os.path.join(instalar.REPO, "README.md"))
+        tabela = texto[texto.index("## Comandos do instalador"):texto.index("## Atualizar uma máquina")]
+        opcoes = set(re.findall(r"`(--[a-z-]+=?)", tabela))
+        self.assertIn("--plugin-local", opcoes)
+        self.assertEqual(instalar.opcoes_invalidas({o + "x" if o.endswith("=") else o
+                                                    for o in opcoes}), [])
+
     def test_opcao_com_valor_valida_passa(self):
         for a in instalar.OPCOES_VALOR:
             self.assertTrue(a.endswith("="))
@@ -947,6 +956,81 @@ class OrcamentoDosIndices(unittest.TestCase):
         texto = session_start.contexto({"cwd": tmp})
         self.assertIn(u"ÍNDICE - STACK (3), ÍNDICE - PADRÕES (3)", texto)
         self.assertEqual(texto.count(u"LINHA ACIMA DE 120"), 1)
+
+
+class RanqueamentoPorStack(unittest.TestCase):
+
+    _isolar = OrcamentoDosIndices._isolar
+
+    def _cofre(self, notas):
+        """notas: (titulo, stack ou None, resumo). Devolve (tmp, cofre)."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cofre = os.path.join(tmp, "cofre")
+        idx = os.path.join(cofre, u"00 - ÍNDICES")
+        pasta = os.path.join(cofre, "06 - APRENDIZADOS")
+        os.makedirs(idx)
+        os.makedirs(pasta)
+        linhas = []
+        for titulo, stack, resumo in notas:
+            fm = u"---\nescopo: global\ncliente: [todos]\n"
+            if stack is not None:
+                fm += u"stack: [%s]\n" % u", ".join(stack)
+            with io.open(os.path.join(pasta, titulo + ".md"), "w", encoding="utf-8") as f:
+                f.write(fm + u"---\ncorpo\n")
+            linhas.append(u"- [[%s]] — %s" % (titulo, resumo))
+        with io.open(os.path.join(idx, u"ÍNDICE - APRENDIZADOS.md"), "w", encoding="utf-8") as f:
+            f.write(u"\n".join(linhas) + u"\n")
+        return tmp, cofre
+
+    def _repo(self, tmp, *arquivos):
+        repo = os.path.join(tmp, "repo")
+        for a in arquivos:
+            caminho = os.path.join(repo, a)
+            os.makedirs(os.path.dirname(caminho), exist_ok=True)
+            io.open(caminho, "w").close()
+        return repo
+
+    def test_detecta_stack_pelos_marcadores_e_ignora_pastas_pesadas(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        repo = self._repo(tmp, "src/Api/Api.csproj", "front/angular.json",
+                          "node_modules/x/setup.py")
+        self.assertEqual(session_start.stack_do_repositorio(repo),
+                         {"dotnet", "sql", "angular", "node"})
+
+    def test_afinidade(self):
+        nota = lambda *s: {"stack": list(s)}
+        repo = {"dotnet", "sql"}
+        self.assertEqual(session_start.afinidade(nota("efcore"), repo), 0)
+        self.assertEqual(session_start.afinidade(nota("angular"), repo), 2)
+        self.assertEqual(session_start.afinidade(nota(), repo), 1)
+        self.assertEqual(session_start.afinidade(nota("angular", "qualquer"), repo), 1)
+        self.assertEqual(session_start.afinidade(nota("termo-novo"), repo), 1)
+        self.assertEqual(session_start.afinidade(nota("angular"), set()), 1)
+
+    def test_mesma_stack_primeiro_e_outra_stack_so_com_titulo(self):
+        tmp, cofre = self._cofre([
+            (u"Nota angular", ["angular"], u"resumo do angular"),
+            (u"Nota neutra", None, u"resumo neutro"),
+            (u"Nota dotnet", ["dotnet"], u"resumo do dotnet")])
+        repo = self._repo(tmp, "App.csproj")
+        cfg = dict(instalar.CONFIG_PADRAO, vault=cofre, clientes={"pessoal": [tmp]})
+        self._isolar(cfg)
+        texto = session_start.contexto({"cwd": repo})
+        self.assertIn(u"Stack do repositorio: dotnet, sql", texto)
+        self.assertNotIn(u"resumo do angular", texto)
+        self.assertIn(u"[[Nota angular]]", texto)
+        self.assertLess(texto.index(u"resumo do dotnet"), texto.index(u"resumo neutro"))
+
+    def test_teto_de_linha_mede_so_o_resumo(self):
+        titulo = u"Titulo comprido " * 6
+        tmp, cofre = self._cofre([(titulo.strip(), None, u"r" * 100)])
+        cfg = dict(instalar.CONFIG_PADRAO, vault=cofre, clientes={"pessoal": [tmp]})
+        self._isolar(cfg)
+        texto = session_start.contexto({"cwd": tmp})
+        self.assertIn(u"r" * 100, texto)
+        self.assertNotIn(u"LINHA ACIMA DE", texto)
 
 
 class MaxCharsIndicesNoAplicar(_Base):

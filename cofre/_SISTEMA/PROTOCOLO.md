@@ -53,7 +53,7 @@ O usuário **nunca** pede para consultar nem para registrar. É comportamento pa
 | Lição transversal | `06 - APRENDIZADOS/` |
 
 Depois de escrever ou atualizar, **atualizar a linha no índice da categoria**.
-A linha é **uma frase, até ~120 caracteres**: caso novo, corolário e detalhe vão no
+A linha é **uma frase, com resumo de até ~120 caracteres depois do `[[título]]`**: caso novo, corolário e detalhe vão no
 corpo da nota. O `SessionStart` corta o que passa de `max_chars_linha` (no
 `config.json`) e marca com `[...abra a nota]`; linha longa só gasta o teto dos índices.
 

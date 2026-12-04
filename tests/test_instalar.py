@@ -95,8 +95,23 @@ COM_VARIOS = {"sc": True, "cofre": "D:/Cofres/notas",
 SEM_COFRE = {"sc": False, "cofre": None, "clientes": {}, "ferramentas": {"claude"}}
 
 
+def _md_do_repositorio():
+    """Os .md versionados. Fora de um clone (o pacote do --empacotar roda a suite numa copia
+    sem .git), todos os da pasta. Sem isso, rascunho local fora do git (docs/ no
+    .git/info/exclude) entra no teste e o derruba."""
+    try:
+        r = subprocess.run(["git", "-C", REPO, "ls-files", "-z", "--", "*.md"],
+                           capture_output=True, timeout=10)
+        if r.returncode == 0 and r.stdout:
+            return [os.path.join(REPO, *p.split("/"))
+                    for p in r.stdout.decode("utf-8").split("\0") if p]
+    except Exception:
+        pass
+    return glob.glob(os.path.join(REPO, "**", "*.md"), recursive=True)
+
+
 def arquivos_md():
-    return [f for f in glob.glob(os.path.join(REPO, "**", "*.md"), recursive=True)
+    return [f for f in _md_do_repositorio()
             if os.sep + "tests" + os.sep not in f and "README" not in f
             and "INSTALACAO-MANUAL" not in f]  # documentacao: cita os marcadores de proposito
 
@@ -298,6 +313,7 @@ class EdicaoNaMaquina(unittest.TestCase):
                  "instalar_superpowers", "instalar_superpowers_codex",
                  "instalar_superpowers_cursor", "instalar_superpowers_copilot",
                  "instalar_dependencias", "instalar_mcp_claude", "ajustar_superpowers",
+                 "instalar_plugin_kit", "ajustar_plugin_kit", "dono_do_remoto",
                  "instalar_markitdown", "mcp_codex", "markitdown_versao", "CLAUDE_JSON",
                  "VENV_MARKITDOWN", "MAQUINA", "LAUNCHAGENTS")
         self.orig = {k: getattr(instalar, k) for k in nomes}
@@ -335,6 +351,10 @@ class EdicaoNaMaquina(unittest.TestCase):
         instalar.mcp_codex = lambda m, aplicar: False
         instalar.markitdown_versao = lambda: None
         instalar.ajustar_superpowers = lambda m, aplicar, religar=False: False
+        instalar.instalar_plugin_kit = lambda m, aplicar: False
+        instalar.ajustar_plugin_kit = lambda m, aplicar, religar=False: False
+        # o plugin sai do remoto real; sem ele, o _principal nao instala plugin nos testes
+        instalar.dono_do_remoto = lambda: None
         self.m = dict(SEM_COFRE, forcar=False)
 
     def tearDown(self):
@@ -370,6 +390,59 @@ class FonteUnica(unittest.TestCase):
         texto = "a\n<!-- claude -->\nc\n<!-- /claude -->\n<!-- codex -->\nx\n<!-- /codex -->\nb"
         self.assertEqual(instalar.para_ferramenta(texto, "claude"), "a\nc\nb")
         self.assertEqual(instalar.para_ferramenta(texto, "codex"), "a\nx\nb")
+
+
+class PluginDoKit(unittest.TestCase):
+    def _manifesto(self, rel):
+        with open(os.path.join(instalar.REPO, rel), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_manifestos_tem_o_mesmo_nome_e_a_versao_da_constante(self):
+        self.assertEqual(instalar.KIT_PLUGIN_REF, "v" + instalar.KIT_PLUGIN_VERSAO)
+        for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+                    ".github/plugin/plugin.json"):
+            m = self._manifesto(rel)
+            self.assertEqual((m["name"], m["version"]),
+                             (instalar.KIT_PLUGIN, instalar.KIT_PLUGIN_VERSAO), rel)
+        mkt = self._manifesto(".claude-plugin/marketplace.json")
+        self.assertEqual(mkt["plugins"][0]["version"], instalar.KIT_PLUGIN_VERSAO)
+        self.assertEqual(mkt["plugins"][0]["name"], instalar.KIT_PLUGIN)
+        self.assertEqual(self._manifesto(".agents/plugins/marketplace.json")["plugins"][0]["name"],
+                         instalar.KIT_PLUGIN)
+
+    def test_caminhos_dos_manifestos_existem(self):
+        for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+                    ".github/plugin/plugin.json"):
+            m = self._manifesto(rel)
+            for chave in ("skills", "agents"):
+                valores = m.get(chave, [])
+                for caminho in [valores] if isinstance(valores, str) else valores:
+                    alvo = os.path.join(instalar.REPO, caminho)
+                    self.assertTrue(os.path.exists(alvo), "%s: %s" % (rel, caminho))
+
+    def test_demanda_chama_o_qa_pelo_nome_que_cada_ferramenta_da(self):
+        def demanda(variante):
+            return instalar.ler(os.path.join(instalar.REPO, "plugin", variante,
+                                             "skills", "demanda", "SKILL.md"))
+        self.assertIn("`dev-ai-kit:qa`", demanda("claude"))
+        self.assertIn("`dev-ai-kit:qa`", demanda("copilot"))
+        # Codex nao carrega agente de plugin: o qa dele e o solto
+        self.assertNotIn("dev-ai-kit:qa", demanda("codex"))
+        self.assertIn("`qa`", demanda("codex"))
+
+    def test_gerados_entram_no_pacote(self):
+        # o pacote sai do git archive: gerado ignorado pelo git some do repositorio publico
+        if not os.path.isdir(os.path.join(instalar.REPO, ".git")):
+            self.skipTest("fora do repositorio git (dentro do pacote)")
+        r = subprocess.run(["git", "-C", instalar.REPO, "check-ignore"] + sorted(instalar.GERADOS),
+                           capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "")
+
+    def test_variante_do_plugin_so_qualifica_o_nome_do_agente(self):
+        texto = "use o `qa`\n<!-- claude -->\nc\n<!-- /claude -->\nqa sem crase"
+        self.assertEqual(instalar.variante(texto, "claude+plugin"),
+                         "use o `dev-ai-kit:qa`\nc\nqa sem crase")
+        self.assertEqual(instalar.variante(texto, "agentes"), "use o `qa`\nqa sem crase")
 
 
 class Privacidade(unittest.TestCase):
@@ -514,10 +587,137 @@ class Publicar(unittest.TestCase):
         self.assertIn("Nada foi publicado", self.silencio.getvalue())
         self.assertEqual(self.git("for-each-ref").strip(), "")
 
+    def _commit_no_publico(self, arquivo, texto, mover_tag=False):
+        clone = os.path.join(self.tmp, "clone")
+        if not os.path.isdir(clone):
+            subprocess.run(["git", "clone", "-q", self.remoto, clone], check=True)
+        instalar.gravar(os.path.join(clone, arquivo), texto)
+        g = ["git", "-C", clone, "-c", "user.name=x", "-c", "user.email=x@x"]
+        subprocess.run(g + ["add", "-A"], check=True)
+        subprocess.run(g + ["commit", "-q", "-m", "fora"], check=True)
+        refs = ["HEAD:main"]
+        if mover_tag:
+            subprocess.run(g + ["tag", "-f", instalar.KIT_PLUGIN_REF], check=True,
+                           capture_output=True)
+            refs = ["--force", "HEAD:main", "refs/tags/" + instalar.KIT_PLUGIN_REF]
+        subprocess.run(g + ["push", "-q", "origin"] + refs, check=True, capture_output=True)
+
+    def test_primeira_publicacao_cria_a_tag_do_plugin_no_commit(self):
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        self.assertEqual(self.git("rev-parse", instalar.KIT_PLUGIN_REF + "^{commit}"),
+                         self.git("rev-parse", "main"))
+
+    def test_tag_que_falta_e_criada_sem_commit_novo(self):
+        self.assertEqual(self.publicar(), 0)
+        self.git("tag", "-d", instalar.KIT_PLUGIN_REF)
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        self.assertEqual(self.git("rev-list", "--count", "main").strip(), "1")
+        self.assertEqual(self.git("rev-parse", instalar.KIT_PLUGIN_REF + "^{commit}"),
+                         self.git("rev-parse", "main"))
+
+    def test_mudanca_fora_do_plugin_publica_e_mantem_a_tag(self):
+        self.assertEqual(self.publicar(), 0)
+        tag = self.git("rev-parse", instalar.KIT_PLUGIN_REF + "^{commit}")
+        self._commit_no_publico("sobra.txt", "fora do plugin\n")
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        self.assertEqual(self.git("rev-list", "--count", "main").strip(), "3")
+        self.assertEqual(self.git("rev-parse", instalar.KIT_PLUGIN_REF + "^{commit}"), tag)
+
+    def test_tag_com_outro_plugin_recusa_e_pede_versao_nova(self):
+        self.assertEqual(self.publicar(), 0)
+        self._commit_no_publico("plugin/sobra.md", "outro plugin\n", mover_tag=True)
+        topo = self.git("rev-parse", "main")
+        self.assertEqual(self.publicar(), 1)
+        self.assertIn("KIT_PLUGIN_VERSAO", self.silencio.getvalue())
+        self.assertEqual(self.git("rev-parse", "main"), topo)
+
     def test_dado_pessoal_impede_a_publicacao(self):
         self.assertEqual(self.publicar(dict(self.m, nome="Superpowers")), 1)
         self.assertIn("dados pessoais", self.silencio.getvalue())
         self.assertEqual(self.git("for-each-ref").strip(), "")
+
+
+class MigracaoParaOPlugin(EdicaoNaMaquina):
+    """Copia solta sai so quando o plugin da ferramenta esta confirmado no disco."""
+
+    def setUp(self):
+        super().setUp()
+        self.silencio = io.StringIO()
+        sys.stdout, self.antigo = self.silencio, sys.stdout
+        self.addCleanup(setattr, sys, "stdout", self.antigo)
+
+    def plugin_no_claude(self):
+        instalar.gravar(os.path.join(instalar.CLAUDE, "plugins", "installed_plugins.json"),
+                        json.dumps({"plugins": {"dev-ai-kit@dev-ai-kit": [
+                            {"version": instalar.KIT_PLUGIN_VERSAO}]}}))
+
+    def plugin_no_codex(self):
+        instalar.gravar(os.path.join(instalar.CODEX, "config.toml"),
+                        '[marketplaces.dev-ai-kit]\nsource_type = "git"\n'
+                        'source = "https://github.com/x/dev-ai-kit.git"\nref = "v1"\n\n'
+                        '[plugins."dev-ai-kit@dev-ai-kit"]\nenabled = true\n')
+        instalar.gravar(os.path.join(instalar.CODEX, "plugins", "cache", "dev-ai-kit", "dev-ai-kit",
+                                     "1.0.0", "plugin", "codex", "skills", "demanda", "SKILL.md"), "x")
+
+    def solta(self, *partes):
+        return os.path.join(instalar.CLAUDE, *partes)
+
+    def test_sem_plugin_confirmado_a_copia_solta_fica(self):
+        instalar.aplicar(self.m)
+        instalar.aplicar(self.m)
+        self.assertTrue(os.path.isfile(self.solta("skills", "demanda", "SKILL.md")))
+        self.assertTrue(os.path.isfile(self.solta("agents", "qa.md")))
+
+    def test_plugin_do_claude_confirmado_tira_as_copias_com_backup(self):
+        instalar.aplicar(self.m)
+        self.plugin_no_claude()
+        instalar.aplicar(self.m)
+        for partes in (("skills", "demanda", "SKILL.md"), ("skills", "resumo-sessao", "SKILL.md"),
+                       ("agents", "qa.md")):
+            self.assertFalse(os.path.exists(self.solta(*partes)), partes)
+        self.assertFalse(os.path.isdir(self.solta("skills", "demanda")))
+        copias = [a for _, _, arqs in os.walk(instalar.BACKUP) for a in arqs]
+        self.assertIn("qa.md", copias)
+        self.assertNotIn("claude/skills/demanda/SKILL.md", instalar.ler_estado()["instalados"])
+
+    def test_copia_editada_na_maquina_fica(self):
+        instalar.aplicar(self.m)
+        with open(self.solta("skills", "demanda", "SKILL.md"), "a", encoding="utf-8") as f:
+            f.write("minha linha\n")
+        self.plugin_no_claude()
+        instalar.aplicar(self.m)
+        self.assertIn("minha linha", instalar.ler(self.solta("skills", "demanda", "SKILL.md")))
+        self.assertIn("editado na maquina", self.silencio.getvalue())
+
+    def test_skill_compartilhada_espera_todas_as_ferramentas_que_a_leem(self):
+        self.m["ferramentas"] = {"claude", "codex"}
+        os.makedirs(instalar.CODEX)
+        compartilhada = os.path.join(instalar.AGENTS_SKILLS, "demanda", "SKILL.md")
+        qa_codex = os.path.join(instalar.CODEX, "agents", "qa.toml")
+        instalar.aplicar(self.m)
+        self.plugin_no_claude()
+        instalar.aplicar(self.m)
+        self.assertTrue(os.path.isfile(compartilhada), "o Codex ainda nao tem o plugin")
+        self.plugin_no_codex()
+        instalar.aplicar(self.m)
+        self.assertFalse(os.path.exists(compartilhada))
+        self.assertTrue(os.path.isfile(qa_codex), "plugin do Codex nao traz agente")
+
+    def test_qa_solto_do_copilot_fica_enquanto_a_demanda_solta_valer(self):
+        # a demanda solta chama `qa`; sem o qa solto, ela chamaria um agente que nao existe
+        self.m["ferramentas"] = {"claude", "codex", "copilot"}
+        os.makedirs(instalar.CODEX)
+        instalar.gravar(os.path.join(instalar.COPILOT, "installed-plugins", "dev-ai-kit",
+                                     "dev-ai-kit", ".claude-plugin", "plugin.json"),
+                        json.dumps({"version": instalar.KIT_PLUGIN_VERSAO}))
+        qa_copilot = os.path.join(instalar.COPILOT, "agents", "qa.agent.md")
+        instalar.aplicar(self.m)
+        self.plugin_no_claude()
+        instalar.aplicar(self.m)
+        self.assertTrue(os.path.isfile(qa_copilot), "o Codex ainda segura a demanda solta")
+        self.plugin_no_codex()
+        instalar.aplicar(self.m)
+        self.assertFalse(os.path.exists(qa_copilot))
 
 
 class Remover(EdicaoNaMaquina):
@@ -582,7 +782,9 @@ class CursorECopilot(EdicaoNaMaquina):
         self.assertIn("cursor/agents/qa.md", rotulos)
         self.assertIn("copilot/agents/qa.agent.md", rotulos)
         self.assertIn("copilot/instructions/dev-ai-setup.instructions.md", rotulos)
-        self.assertFalse([r for r in rotulos if r.startswith("claude/")], "sem Claude, nada dele")
+        # a guarda serve a todas as ferramentas; o resto de claude/ so ao Claude
+        self.assertEqual([r for r in rotulos if r.startswith("claude/")],
+                         ["claude/hooks/guarda/guarda.py"])
         instr = [n for _, _, r, n in instalar.alvos(m) if r.endswith(".instructions.md")][0]
         self.assertTrue(instr.startswith('---\napplyTo: "**"'))
         skill = [n for _, _, r, n in instalar.alvos(m) if r == "agentes/skills/demanda/SKILL.md"][0]
@@ -629,7 +831,8 @@ class CursorECopilot(EdicaoNaMaquina):
             "stop": [{"command": "terceiro.sh"}]}}))
         primeira = instalar.hooks_cursor_copilot(m)
         self.assertEqual(sorted(r for _, r, _ in primeira),
-                         ["copilot/hooks/segundo-cerebro.json", "cursor/hooks.json"])
+                         ["copilot/hooks/guarda.json", "copilot/hooks/segundo-cerebro.json",
+                          "cursor/hooks.json"])
         for destino, _, texto in primeira:
             instalar.gravar(destino, texto)
         self.assertEqual(instalar.hooks_cursor_copilot(m), [], "segunda vez nao muda nada")
@@ -641,7 +844,12 @@ class CursorECopilot(EdicaoNaMaquina):
         cop = json.loads(instalar.ler(os.path.join(instalar.COPILOT, "hooks",
                                                    "segundo-cerebro.json")))
         self.assertEqual(sorted(cop["hooks"]), ["agentStop", "sessionStart"])
-        self.assertEqual(instalar.hooks_cursor_copilot(dict(m, sc=False)), [], "sem cofre, sem hook")
+        guarda = json.loads(instalar.ler(os.path.join(instalar.COPILOT, "hooks", "guarda.json")))
+        self.assertIn("--ferramenta copilot", guarda["hooks"]["preToolUse"][0]["bash"])
+        self.assertEqual(sorted(dados["hooks"]),
+                         ["beforeReadFile", "beforeShellExecution", "sessionStart", "stop"])
+        # sem cofre, so a guarda fica
+        self.assertEqual(instalar.hooks_cursor_copilot(dict(m, sc=False)), [])
         silencio = io.StringIO()
         sys.stdout, antigo = silencio, sys.stdout
         orig_sim = instalar.sim
@@ -653,8 +861,8 @@ class CursorECopilot(EdicaoNaMaquina):
             sys.stdout = antigo
         self.assertEqual(json.loads(instalar.ler(cursor))["hooks"],
                          {"stop": [{"command": "terceiro.sh"}]})
-        self.assertFalse(os.path.isfile(os.path.join(instalar.COPILOT, "hooks",
-                                                     "segundo-cerebro.json")))
+        for nome in ("segundo-cerebro.json", "guarda.json"):
+            self.assertFalse(os.path.isfile(os.path.join(instalar.COPILOT, "hooks", nome)))
 
     def test_deteccao_pode_ser_fixada(self):
         self.assertEqual(instalar.detectar({"--ferramentas=claude,copilot"}), {"claude", "copilot"})
@@ -2055,6 +2263,26 @@ class Curadoria(unittest.TestCase):
         texto = self.c.relatorio(achados)
         self.assertIn(u"## Pasta fora das categorias (1)", texto)
         self.assertIn(u"01 - PADROES", texto)
+
+    def test_tecnica_global_sem_promocao_sem_stack_e_titulo_duplicado(self):
+        self.nota(u"06 - APRENDIZADOS", u"Global efcore", u"x", escopo="global", stack="[efcore]")
+        self.nota(u"06 - APRENDIZADOS", u"Promovida", u"x\n## Histórico\n- promovida a global",
+                  escopo="global", stack="[angular]")
+        self.nota(u"06 - APRENDIZADOS", u"Ferramental", u"x", escopo="global",
+                  stack="[git, claude-code]")
+        self.nota(u"06 - APRENDIZADOS", u"Do cliente", u"x", escopo="cliente", stack="[dotnet]")
+        self.nota(u"06 - APRENDIZADOS", u"Sem stack", u"x", escopo="global")
+        self.nota(u"01 - PADRÕES", u"Sem stack", u"x", escopo="global", stack="[qualquer]")
+        achados = self.curar()
+        self.assertEqual(achados["global_sem_promocao"], [(u"Global efcore", u"efcore")])
+        self.assertEqual(achados["sem_stack"], [u"Sem stack"])
+        self.assertEqual(achados["duplicadas"],
+                         [(u"sem stack", u"01 - PADRÕES, 06 - APRENDIZADOS")])
+        texto = self.c.relatorio(achados)
+        for secao in (u"## Mesmo título em duas pastas (1)",
+                      u"## Nota técnica global sem promoção registrada (1)",
+                      u"## Nota técnica sem stack (1)"):
+            self.assertIn(secao, texto)
 
     def test_versao_exata_diferente_do_repo_e_defasada(self):
         self.padrao(u"Exata velha", u'"net8.0 / Angular 21"')
