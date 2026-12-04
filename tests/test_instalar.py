@@ -1105,6 +1105,13 @@ class SuperpowersCursorECopilot(unittest.TestCase):
         self.assertIn("obra/superpowers#" + instalar.SUPERPOWERS_REF, self.comandos[0])
         self.assertEqual(self.comandos[-1][-1], "superpowers@superpowers-dev")
 
+    def test_copilot_em_outra_versao_remove_com_force(self):
+        # sem --force a CLI recusa remover marketplace com plugin instalado
+        self.com_path("GitHubCopilotCLI")
+        self.manifesto(instalar.superpowers_copilot_pasta(), ".claude-plugin", "0.0.1")
+        self.calado(instalar.instalar_superpowers_copilot, True)
+        self.assertEqual(self.comandos[0][-4:], ["marketplace", "remove", "superpowers-dev", "--force"])
+
 
 @unittest.skipUnless(os.name == "nt", "o lancador .cmd e so do Windows")
 class LancadorWindows(unittest.TestCase):

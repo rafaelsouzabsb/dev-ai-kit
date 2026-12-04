@@ -346,7 +346,7 @@ function Superpowers([bool] $gravar) {
                     $(if ($atual) { 'muda' } else { 'novo' }), $(if ($atual) { $atual } else { 'ausente' }), $ref)
         return
     }
-    if ($atual) { & $exe plugin marketplace remove superpowers-dev }
+    if ($atual) { & $exe plugin marketplace remove superpowers-dev --force }
     & $exe plugin marketplace add "obra/superpowers#$ref"
     if ($LASTEXITCODE -eq 0) { & $exe plugin install superpowers@superpowers-dev }
     $v = Versao-Superpowers

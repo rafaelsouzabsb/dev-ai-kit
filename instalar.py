@@ -2357,9 +2357,10 @@ def instalar_superpowers_copilot(aplicar):
         print("  %-6s plugin Superpowers no Copilot (%s -> %s)"
               % ("novo" if atual is None else "muda", atual or "ausente", SUPERPOWERS_REF))
         return True
-    # trocar a tag de um marketplace ja registrado: remove e adiciona, como no Codex
+    # trocar a tag de um marketplace ja registrado: remove e adiciona, como no Codex. Sem
+    # --force a CLI recusa remover marketplace com plugin instalado, e o add seguinte tambem
     if atual is not None:
-        run([exe, "plugin", "marketplace", "remove", "superpowers-dev"],
+        run([exe, "plugin", "marketplace", "remove", "superpowers-dev", "--force"],
             "copilot plugin marketplace remove")
     if (run([exe, "plugin", "marketplace", "add", "obra/superpowers#" + SUPERPOWERS_REF],
             "copilot plugin marketplace add")
