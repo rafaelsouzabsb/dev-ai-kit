@@ -127,8 +127,10 @@ class Codex(Base):
         os.makedirs(instalar.CODEX)
         self.cfg = os.path.join(instalar.CODEX, "config.toml")
 
-    def cache(self, versao=None, pasta="1.0.0"):
-        raiz = os.path.join(instalar.CODEX, "plugins", "cache", "dev-ai-kit", "dev-ai-kit", pasta)
+    def cache(self, versao=None, pasta=None):
+        # o Codex nomeia a pasta da copia pela versao do manifesto
+        raiz = os.path.join(instalar.CODEX, "plugins", "cache", "dev-ai-kit", "dev-ai-kit",
+                            pasta or instalar.KIT_PLUGIN_VERSAO)
         instalar.gravar(os.path.join(raiz, "plugin", "codex", "skills", "demanda", "SKILL.md"), "x")
         if versao:
             self.gravar_json(os.path.join(raiz, ".codex-plugin", "plugin.json"), {"version": versao})

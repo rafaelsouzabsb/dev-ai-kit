@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "dev-ai-kit",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa.",
       "source": "./"
     }

@@ -33,9 +33,11 @@ Se houver foco pedido, aprofunde nele, mas não deixe as outras seções de fora
 
 Grave o resumo, só o texto dele, com a ferramenta Write, neste arquivo:
 
-`${CLAUDE_SKILL_DIR}/../../hooks/segundo-cerebro/state/resumo-${CLAUDE_SESSION_ID}.md`
+`~/.claude/hooks/segundo-cerebro/state/resumo-${CLAUDE_SESSION_ID}.md`
 
-- Resolva os `..` e passe ao Write o caminho absoluto. Se `${CLAUDE_SESSION_ID}` não tiver
+- Troque o `~` pela pasta do usuário e passe ao Write o caminho absoluto. O caminho não
+  sai da pasta da skill porque, instalada como plugin, ela mora no cache do plugin, longe
+  dos hooks. Se `${CLAUDE_SESSION_ID}` não tiver
   sido trocado pelo identificador da sessão, use a saída de `echo $CLAUDE_CODE_SESSION_ID`.
 - Se a pasta `hooks/segundo-cerebro` não existir, o kit foi instalado sem o segundo
   cérebro e não há quem reinjete o arquivo: pule este passo e diga isso ao usuário.
