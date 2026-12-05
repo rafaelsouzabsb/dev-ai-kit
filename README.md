@@ -456,7 +456,7 @@ Referência de cada peça, para quando precisar mexer ou investigar.
 | `claude/` | `~/.claude/` |
 | `cofre/_SISTEMA/` | `<cofre>/_SISTEMA/` |
 | `cofre/_SISTEMA/AGENTS-CODEX.md` | também `~/.codex/AGENTS.md`, `~/.copilot/copilot-instructions.md` (CLI) e `~/.copilot/instructions/dev-ai-setup.instructions.md` (VS Code) |
-| `agentes/skills/` | `~/.agents/skills/` (o `demanda` neutro, lido por Codex, Cursor e Copilot) |
+| `agentes/skills/` | `~/.agents/skills/` (o `demanda` neutro, lido por Codex, Cursor e Copilot; sai quando o [plugin](#plugin-dev-ai-kit) cobre todas as presentes) |
 | `codex/agents/` | `~/.codex/agents/` (o agente `qa` do Codex) |
 | `cursor/agents/` | `~/.cursor/agents/` (o agente `qa` do Cursor, com `readonly: true`) |
 | `cursor/skills/` | `~/.cursor/skills/` (a skill `segundo-cerebro`, só com o cofre) |
@@ -524,7 +524,7 @@ Mesma versão fixa em todas as ferramentas (ver [Atualizar uma máquina](#atuali
 | Claude | pelo CLI `claude`, se ainda não estiver instalado. |
 | Codex | pelo `codex.exe` do app (achado pelo `config.toml`, porque fica fora do PATH), com `codex plugin marketplace add obra/superpowers` e `codex plugin add superpowers@superpowers-dev`. |
 | Cursor | o Cursor importa os plugins do Claude (Third-Party Imports, ligado por padrão). Com o Superpowers do Claude na versão fixa, o kit não instala outro, e um clone antigo em `~/.cursor/plugins/local/superpowers` vai para o backup, para as skills não aparecerem em dobro. Sem o Claude, o kit clona `obra/superpowers` na tag nessa pasta; o repositório já traz o manifesto do Cursor. Se você desligar a importação no Cursor, o Superpowers some de lá; instale-o pela tela de plugins do Cursor. |
-| Copilot | pela CLI do Copilot, com `copilot plugin marketplace add obra/superpowers#<tag>` e `copilot plugin install superpowers@superpowers-dev`. O VS Code usa o que a CLI instala. O `copilot` que o VS Code põe no PATH é só um atalho que manda instalar a CLI; sem a CLI (`winget install GitHub.Copilot`), o instalador avisa e pula. |
+| Copilot | pela CLI do Copilot, com `copilot plugin marketplace add obra/superpowers#<tag>` e `copilot plugin install superpowers@superpowers-dev`. Na troca de versão, o marketplace sai com `copilot plugin marketplace remove superpowers-dev --force`: sem o `--force` a CLI recusa remover marketplace com plugin instalado, e o `add` seguinte falha. O VS Code usa o que a CLI instala. O `copilot` que o VS Code põe no PATH é só um atalho que manda instalar a CLI; sem a CLI (`winget install GitHub.Copilot`), o instalador avisa e pula. |
 
 ### Plugin dev-ai-kit
 
@@ -610,7 +610,7 @@ O resumo da compactação parafraseia, e o que se perde primeiro é o literal: c
 Com ou sem o segundo cérebro:
 - **Quando compactar:** o instalador grava `"autoCompactWindow": 750000` (compacta sozinho em ~75% da janela de 1M, no lugar de pedir o resumo e dar `/compact` à mão) e `"idleCompaction": false`, só quando a chave não existe: quem mudar na máquina mantém a escolha. A compactação por ociosidade, ligada no padrão do Claude Code, compactava a conversa com mais de 200K tokens depois de cerca de uma hora parada; medido em 2026-11-22, as automáticas dispararam entre 202K e 687K tokens. O custo de desligá-la: voltar a uma conversa grande depois de uma hora refaz o cache inteiro.
 - **O que o resumo preserva:** a seção `Compact instructions` do `~/.claude/CLAUDE.md`, que a documentação do Claude Code indica para orientar o resumo.
-- **`/resumo-sessao`** (`~/.claude/skills/resumo-sessao`, chamada à mão): escreve um resumo bem detalhado da sessão (objetivo, pedidos, estado, arquivos, comandos, erros, decisões, próximos passos), mostra e grava em `state/resumo-<sessão>.md`. Depois do próximo `/compact` ou da compactação automática, ele volta ao contexto literal, uma vez só (o arquivo vira `.reinjetado.md`). Nenhuma skill nem hook consegue disparar o `/compact`: esse passo continua com você, ou com a compactação automática.
+- **`/resumo-sessao`** (`/dev-ai-kit:resumo-sessao`, do [plugin](#plugin-dev-ai-kit); cópia solta em `~/.claude/skills/resumo-sessao` só sem o plugin; chamada à mão): escreve um resumo bem detalhado da sessão (objetivo, pedidos, estado, arquivos, comandos, erros, decisões, próximos passos), mostra e grava em `~/.claude/hooks/segundo-cerebro/state/resumo-<sessão>.md`. O caminho é absoluto porque, no plugin, a pasta da skill fica no cache do plugin, longe dos hooks. Depois do próximo `/compact` ou da compactação automática, ele volta ao contexto literal, uma vez só (o arquivo vira `.reinjetado.md`). Nenhuma skill nem hook consegue disparar o `/compact`: esse passo continua com você, ou com a compactação automática.
 
 Com o segundo cérebro, três hooks completam:
 - **`PreCompact`** (`pre_compact.py`): antes do resumo, lê o transcript e grava em `state/compact-<sessão>.json` o primeiro pedido e os últimos 11 (literais), os arquivos criados ou editados que deram certo (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) e os últimos 5 erros de `Bash`/`PowerShell`, com o comando. Ele não escreve no stdout: no `PreCompact`, o stdout viraria instrução para o resumo.
