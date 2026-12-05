@@ -113,6 +113,7 @@ def _md_do_repositorio():
 def arquivos_md():
     return [f for f in _md_do_repositorio()
             if os.sep + "tests" + os.sep not in f and "README" not in f
+            and os.sep + "guia" + os.sep not in f
             and "INSTALACAO-MANUAL" not in f]  # documentacao: cita os marcadores de proposito
 
 

@@ -1,0 +1,29 @@
+# Testes
+
+```bash
+python -m unittest discover tests
+```
+
+Rode antes de commitar mudança no instalador ou nos hooks. Os testes rodam em pastas temporárias e não tocam em `~/.claude`, `~/.codex` nem no cofre. O GitHub Actions (`.github/workflows/testes.yml`) roda a mesma suíte no Windows, no macOS e no Ubuntu, com Python 3.9 e 3.12, a cada push. Ele não substitui abrir as ferramentas: ver os hooks disparando no Claude, no Codex, no Cursor e no Copilot continua manual.
+
+| Área | O que os testes cobrem |
+|---|---|
+| Instalação e coleta | ida e volta entre `--aplicar` e `--coletar` (um cliente, vários, sem cofre); edição feita na máquina; versão fixa do Superpowers; fonte única; `--remover`; leitura de caminho com acento; caminhos e lançadores (`executar.cmd`, `executar.sh`) de cada sistema, em `plataforma.py` |
+| Mesclas | `settings.json` e `hooks.json` rodados duas vezes, preservando hooks de terceiros; `autoCompactWindow` |
+| Segundo cérebro | contexto em partes abaixo do teto de 10.000, que juntas dão o texto inteiro, e o aviso quando passa das partes; reconhecimento de escrita no cofre pelo `stop.py`; cenários do `Stop` do Codex, inclusive commit de outra ferramenta no cofre; hooks do Cursor e do Copilot, e os do Claude calados quando a entrada é do Cursor; entrada com BOM, que o pipe do PowerShell 5.1 manda; detecção de projeto e log de erro dos hooks |
+| Clientes | mapeamento de pasta para cliente (`mapear.py` e `--cliente`) e a pergunta para pasta fora do mapa; cliente final (níveis de pasta, filtro por `cliente_final`, aviso de cliente final sem pasta); e-mail de commit (sugestão do histórico, silêncio quando bate, aviso quando diverge) |
+| Compactação local | extração de um transcript de exemplo; formato desconhecido (sem injeção, com rastro no log); sessão sem erros; reinjeção abaixo do teto de 10.000; resumo da `/resumo-sessao` voltando uma vez (e virando ordem de leitura quando é grande); `PostCompact` gravando o resumo |
+| Guarda | pelo pipe real (JSON no stdin): os casos que perguntam, os que passam calados (`git push`, `reset --soft`, `.env.example`, `process.env`, `migrations add`), entrada quebrada saindo com 0 e indo para o log, mescla no `settings.json` com e sem o cofre, preservando hooks de terceiros e saindo no `--remover` |
+| Ligar e desligar | peça desligada que sobrevive ao `--aplicar`; religar devolvendo o arquivo idêntico; `CLAUDE.md` editado na máquina intocado; `--coletar` sem levar a seção removida; `config.toml` do Codex; hooks calados com o aviso no `SessionStart` |
+| Dependências | instalação do que falta (CLIs, Node, Playwright), com a pergunta, o `--sim` e a falta de terminal; sintaxe dos scripts de entrada e dos de instalação pela web |
+| Context7 e MarkItDown | `claude mcp add` só do que falta; MarkItDown registrado só com o pacote instalado; `pip install` na versão fixa e o comando à mostra quando falha; mescla no Cursor e no Copilot igual à do `instalar-copilot.ps1`; `config.toml` do Codex (uma vez só, CRLF mantido, seção do usuário intocada, TOML válido); cliente MCP do `--testar-mcp` contra servidores falsos, por stdio e por HTTP com SSE e sessão |
+| Pacote | checagem de privacidade; saída da instalação pela web e do clone do README |
+| Doctor | cada grupo com máquina boa e máquina quebrada, o que é `AVISO` e o que é `FALHA`, só leitura, hooks pelo comando gravado, `--rede` fora do padrão, e o doctor no fim do `--aplicar` |
+| Extras | manifesto (commit completo, licença, nome seguro no Windows), pergunta com `--sim` e sem terminal, `--extras=` e `--sem-extras`, adoção de pasta, troca por rename, ligar e desligar, REA com Node compatível, tarefa agendada por sistema; o download de verdade só com `DEV_AI_SETUP_REDE=1` |
+| Robustez | pré-checagem de JSON e TOML, quadro de pendências e códigos de saída, órfãos com backup, backup do original, Playwright em versão fixa, MarkItDown em venv, guarda de banco, `Stop` pelo transcript, orçamento dos índices, nenhum teste lendo stdin |
+
+Dois testes usam as ferramentas de verdade. O do MarkItDown converte um arquivo pela CLI e pelo MCP e roda sempre que o pacote está instalado (sem rede). O do Context7 vai à internet e só roda com a variável `DEV_AI_SETUP_REDE=1`:
+
+```powershell
+$env:DEV_AI_SETUP_REDE = "1"; python -m unittest tests.test_instalar.Context7DeVerdade
+```
