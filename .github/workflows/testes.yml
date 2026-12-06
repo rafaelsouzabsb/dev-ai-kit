@@ -2,24 +2,34 @@ name: testes
 
 on:
   push:
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
+    inputs:
+      completa:
+        description: "Matriz completa (Windows, macOS e Ubuntu)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   testes:
     strategy:
       fail-fast: false
+      # Repositorio privado paga o minuto multiplicado (macOS 10x, Windows 2x): ~66 min por
+      # push esgotaram a cota de 2.000 em 2026-12. Nele o push roda so Ubuntu; a matriz
+      # completa roda no publico (gratis, o --publicar leva este arquivo) e no disparo manual.
+      # 3.9 e o python3 das Command Line Tools do macOS; o ubuntu-latest virou 26.04, e o
+      # setup-python nao tem 3.9 para ele.
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-        # 3.9 e o python3 das Command Line Tools do macOS
-        python: ["3.9", "3.12"]
-        # o ubuntu-latest virou 26.04, e o setup-python nao tem 3.9 para ele
-        exclude:
-          - os: ubuntu-latest
-            python: "3.9"
-        include:
-          - os: ubuntu-24.04
-            python: "3.9"
+        include: >-
+          ${{ fromJSON((inputs.completa || !github.event.repository.private)
+          && '[{"os":"windows-latest","python":"3.9"},{"os":"windows-latest","python":"3.12"},{"os":"macos-latest","python":"3.9"},{"os":"macos-latest","python":"3.12"},{"os":"ubuntu-24.04","python":"3.9"},{"os":"ubuntu-latest","python":"3.12"}]'
+          || '[{"os":"ubuntu-latest","python":"3.12"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
