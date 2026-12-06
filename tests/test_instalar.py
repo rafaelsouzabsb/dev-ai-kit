@@ -197,8 +197,10 @@ class Perguntas(unittest.TestCase):
 class Mesclas(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
-        self.orig = {k: getattr(instalar, k) for k in ("SETTINGS", "CODEX", "CODEX_HOOKS", "HOOKDIR")}
+        self.orig = {k: getattr(instalar, k)
+                     for k in ("SETTINGS", "CODEX", "CODEX_HOOKS", "HOOKDIR", "ESTADO")}
         instalar.SETTINGS = os.path.join(self.tmp, "settings.json")
+        instalar.ESTADO = os.path.join(self.tmp, "dev-ai-setup.json")
         instalar.CODEX = os.path.join(self.tmp, ".codex")
         instalar.CODEX_HOOKS = os.path.join(instalar.CODEX, "hooks.json")
         instalar.HOOKDIR = os.path.join(self.tmp, "hooks", "segundo-cerebro")
@@ -267,7 +269,7 @@ class Mesclas(unittest.TestCase):
         self.assertIn("meu-hook", comandos)
         self.assertEqual(len([c for c in comandos if instalar.GUARDA_MARCA in c]), 1)
 
-    def test_hooks_da_compactacao_e_janela_de_75_por_cento(self):
+    def test_hooks_da_compactacao_e_janela_de_40_por_cento(self):
         _, novo = instalar.settings_mesclado(COM_UM)
         reinj = [g for g in novo["hooks"]["SessionStart"] if g.get("matcher") == "compact"]
         self.assertEqual([h["command"] for g in reinj for h in g["hooks"]],
@@ -278,12 +280,40 @@ class Mesclas(unittest.TestCase):
         self.assertEqual(novo["autoCompactWindow"], 400000)
         instalar.gravar(instalar.SETTINGS, json.dumps(novo))
         self.assertEqual(instalar.settings_mesclado(COM_UM)[1], novo)
-        instalar.gravar(instalar.SETTINGS, json.dumps({"autoCompactWindow": 750000}))
-        self.assertEqual(instalar.settings_mesclado(SEM_COFRE)[1]["autoCompactWindow"], 750000)
+
+    def janela(self, settings, registro=None):
+        instalar.gravar(instalar.SETTINGS, json.dumps(settings))
+        if registro is not None:
+            instalar.gravar(instalar.ESTADO, json.dumps({"settings_kit": registro}))
+        return instalar.settings_mesclado(SEM_COFRE)[1]["autoCompactWindow"]
+
+    def test_valor_igual_ao_que_o_kit_gravou_segue_o_padrao_novo(self):
+        self.assertEqual(self.janela({"autoCompactWindow": 300000},
+                                     {"autoCompactWindow": 300000}), 400000)
+
+    def test_valor_escolhido_na_maquina_fica(self):
+        self.assertEqual(self.janela({"autoCompactWindow": 650000},
+                                     {"autoCompactWindow": 400000}), 650000)
+        # escolhido igual a um padrao antigo do kit, mas depois do registro: continua dele
+        self.assertEqual(self.janela({"autoCompactWindow": 750000},
+                                     {"autoCompactWindow": 400000}), 750000)
+
+    def test_sem_registro_so_o_padrao_antigo_do_kit_e_trocado(self):
+        self.assertEqual(self.janela({"autoCompactWindow": 750000}), 400000)
+        self.assertEqual(self.janela({"autoCompactWindow": 650000}), 650000)
+
+    def test_registro_preserva_o_dono_quando_o_valor_da_maquina_fica(self):
+        _, registro, mantidas = instalar.chaves_do_kit(
+            {"autoCompactWindow": 750000, "idleCompaction": False},
+            {"autoCompactWindow": 400000, "idleCompaction": False})
+        self.assertEqual(registro, {"autoCompactWindow": 400000, "idleCompaction": False})
+        self.assertEqual(mantidas, [("autoCompactWindow", 750000, 400000)])
 
     def test_compactacao_por_ociosidade_desligada_sem_atropelar_a_maquina(self):
         self.assertIs(instalar.settings_mesclado(SEM_COFRE)[1]["idleCompaction"], False)
         instalar.gravar(instalar.SETTINGS, json.dumps({"idleCompaction": True}))
+        self.assertIs(instalar.settings_mesclado(COM_UM)[1]["idleCompaction"], True)
+        instalar.gravar(instalar.ESTADO, json.dumps({"settings_kit": {"idleCompaction": False}}))
         self.assertIs(instalar.settings_mesclado(COM_UM)[1]["idleCompaction"], True)
 
     def test_hooks_codex_idempotente_e_preserva_terceiros(self):
@@ -663,6 +693,22 @@ class MigracaoParaOPlugin(EdicaoNaMaquina):
 
     def solta(self, *partes):
         return os.path.join(instalar.CLAUDE, *partes)
+
+    def test_aplicar_registra_o_dono_das_chaves_e_respeita_a_troca_na_maquina(self):
+        instalar.gravar(instalar.SETTINGS, json.dumps({"autoCompactWindow": 750000}))
+        instalar.aplicar(self.m)
+        self.assertEqual(json.loads(instalar.ler(instalar.SETTINGS))["autoCompactWindow"], 400000)
+        estado = json.loads(instalar.ler(instalar.ESTADO))
+        self.assertEqual(estado["settings_kit"]["autoCompactWindow"], 400000)
+        cfg = json.loads(instalar.ler(instalar.SETTINGS))
+        cfg["autoCompactWindow"] = 750000
+        cfg["modelSettings"] = {"claude-x": {"autoCompactWindow": "auto"}}
+        instalar.gravar(instalar.SETTINGS, json.dumps(cfg))
+        instalar.aplicar(self.m)
+        self.assertEqual(json.loads(instalar.ler(instalar.SETTINGS))["autoCompactWindow"], 750000)
+        saida = self.silencio.getvalue()
+        self.assertIn("autoCompactWindow 750000 mantido", saida)
+        self.assertIn("modelSettings define autoCompactWindow em 1 modelo", saida)
 
     def test_sem_plugin_confirmado_a_copia_solta_fica(self):
         instalar.aplicar(self.m)

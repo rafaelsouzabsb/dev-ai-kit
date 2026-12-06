@@ -757,6 +757,53 @@ def regras_cofre_quebradas(cofre):
     return {"%s(%s/**)" % (op, velho) for op in ("Read", "Edit")}
 
 
+# chave -> (padrao atual, padroes que versoes antigas do kit gravaram sem deixar registro)
+# Sessao parada por 1 h com mais de 200K tokens era compactada sem estar cheia (medido
+# em 2026-11-22: de 202K a 687K numa janela de 1M): idleCompaction desligado.
+# Compacta em ~40% da janela de 1M: turno mais barato e contexto mais enxuto; a perda
+# de cada compactacao a mais e o que o pre_compact e a reinjecao devolvem.
+# modelSettings.<modelo>.autoCompactWindow, quando o app grava, vence a chave de cima.
+PADROES_SETTINGS = {
+    "idleCompaction": (False, ()),
+    "autoCompactWindow": (400000, (750000,)),
+}
+
+
+def chaves_do_kit(settings, registro):
+    """Decide quem e dono de cada chave de PADROES_SETTINGS: valor igual ao que o kit gravou
+    (`registro`, do ESTADO) ou a um padrao antigo sem registro e do kit e segue o padrao
+    atual; qualquer outro foi escolhido na maquina e fica. Devolve (valores a gravar,
+    registro novo, [(chave, valor mantido, padrao)])."""
+    gravar_, novo_registro, mantidas = {}, {}, []
+    for chave, (padrao, antigos) in PADROES_SETTINGS.items():
+        if chave not in settings:
+            do_kit = True
+        elif chave in registro:
+            do_kit = settings[chave] == registro[chave]
+        else:
+            do_kit = settings[chave] in antigos
+        if do_kit:
+            gravar_[chave] = padrao
+            novo_registro[chave] = padrao
+        else:
+            mantidas.append((chave, settings[chave], padrao))
+            if chave in registro:
+                novo_registro[chave] = registro[chave]
+    return gravar_, novo_registro, mantidas
+
+
+def avisar_chaves_mantidas(settings, mantidas):
+    for chave, valor, padrao in mantidas:
+        print("  ok     settings.json: %s %s mantido, escolhido na maquina (padrao do kit: %s)"
+              % (chave, json.dumps(valor), json.dumps(padrao)))
+    por_modelo = sorted(nome for nome, cfg in (settings.get("modelSettings") or {}).items()
+                        if isinstance(cfg, dict) and "autoCompactWindow" in cfg
+                        and cfg["autoCompactWindow"] != settings.get("autoCompactWindow"))
+    if por_modelo:
+        print("  nota   settings.json: modelSettings define autoCompactWindow em %d modelo(s)"
+              " e vence a chave de cima; o kit nao mexe nele (seletor do app)" % len(por_modelo))
+
+
 def settings_mesclado(m):
     s = ler_json(SETTINGS)
     novo = json.loads(json.dumps(s))
@@ -777,13 +824,7 @@ def settings_mesclado(m):
             plugins[plugin_kit.ID] = False
         else:
             plugins.setdefault(plugin_kit.ID, True)
-    # Sessao parada por 1 h com mais de 200K tokens era compactada sem estar cheia (medido
-    # em 2026-11-22: de 202K a 687K numa janela de 1M). setdefault: quem religar na maquina fica.
-    novo.setdefault("idleCompaction", False)
-    # Compacta em ~40% da janela de 1M: turno mais barato e contexto mais enxuto; a perda
-    # de cada compactacao a mais e o que o pre_compact e a reinjecao devolvem.
-    # modelSettings.<modelo>.autoCompactWindow, quando o app grava, vence esta chave.
-    novo.setdefault("autoCompactWindow", 400000)
+    novo.update(chaves_do_kit(s, ler_estado().get("settings_kit", {}))[0])
     hooks = novo.setdefault("hooks", {})
     # a guarda vale com ou sem o cofre: ela trava a regra de confirmacao do REGRAS-TRABALHO
     grupos = []
@@ -1408,6 +1449,12 @@ def aplicar(m, args=None):
                 if obsoleta:
                     print("  ok     config.json: max_chars_indices padrao antigo removido")
 
+    registro_settings = None
+    if tem(m, "claude"):
+        atual = ler_json(SETTINGS)
+        _, registro_settings, mantidas = chaves_do_kit(
+            atual, ler_estado().get("settings_kit", {}))
+        avisar_chaves_mantidas(atual, mantidas)
     mudancas, settings_novo, conflitos, em_dia = comparar(m, False)
     # assinatura do que esta instalado: e ela que revela edicao feita na maquina depois
     instalados = ler_estado().get("instalados", {})
@@ -1430,6 +1477,10 @@ def aplicar(m, args=None):
                    "commit": commit_repo(), "aplicado_em": time.strftime("%Y-%m-%d %H:%M")}
     if "extras" in ler_estado():
         novo_estado["extras"] = ler_estado()["extras"]
+    if registro_settings is not None:
+        novo_estado["settings_kit"] = registro_settings
+    elif "settings_kit" in ler_estado():
+        novo_estado["settings_kit"] = ler_estado()["settings_kit"]
     gravar(ESTADO, json.dumps(novo_estado, indent=2, sort_keys=True) + "\n")
     # extra quebrado nao pode barrar o resto do --aplicar, que sem isso falharia a cada rodada
     try:
