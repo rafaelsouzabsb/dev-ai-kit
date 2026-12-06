@@ -302,6 +302,11 @@ class Mesclas(unittest.TestCase):
         self.assertEqual(self.janela({"autoCompactWindow": 750000}), 400000)
         self.assertEqual(self.janela({"autoCompactWindow": 650000}), 650000)
 
+    def test_sem_registro_valor_igual_ao_padrao_e_do_kit_sem_aviso(self):
+        _, registro, mantidas = instalar.chaves_do_kit({"idleCompaction": False}, {})
+        self.assertEqual(mantidas, [])
+        self.assertIs(registro["idleCompaction"], False)
+
     def test_registro_preserva_o_dono_quando_o_valor_da_maquina_fica(self):
         _, registro, mantidas = instalar.chaves_do_kit(
             {"autoCompactWindow": 750000, "idleCompaction": False},

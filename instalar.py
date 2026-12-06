@@ -776,7 +776,7 @@ def chaves_do_kit(settings, registro):
     registro novo, [(chave, valor mantido, padrao)])."""
     gravar_, novo_registro, mantidas = {}, {}, []
     for chave, (padrao, antigos) in PADROES_SETTINGS.items():
-        if chave not in settings:
+        if chave not in settings or settings[chave] == padrao:
             do_kit = True
         elif chave in registro:
             do_kit = settings[chave] == registro[chave]
