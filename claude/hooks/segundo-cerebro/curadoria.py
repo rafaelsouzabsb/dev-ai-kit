@@ -4,25 +4,33 @@
   python curadoria.py               (cofre do config.json)
   python curadoria.py --cofre D:/outro/cofre
 
-Confere, sem modelo e sem rede:
+Confere, sem modelo:
   - versao defasada: o `versao` da nota contra o TargetFramework dos .csproj e o
     @angular/core do package.json do repositorio do projeto;
   - `versao`/`arquitetura` vazio ou com o texto do modelo em PADROES e STACK;
   - [[link]] sem nota de destino;
   - nota sem linha em nenhum indice;
-  - pasta na raiz do cofre que nao e uma das categorias (acento trocado, por exemplo).
+  - pasta na raiz do cofre que nao e uma das categorias (acento trocado, por exemplo);
+  - com rede, as skills (skill://) e o campo "instructions" que cada MCP do kit registrado
+    no Claude publica: hash de cada texto contra a rodada anterior, guardada em
+    state/curadoria-mcp.json. So le; --sem-mcp pula esta parte.
 
 Imprime o relatorio e o grava em state/curadoria-AAAA-MM-DD.md.
 """
 import argparse
+import base64
+import difflib
+import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mcp_cliente  # noqa: E402
 from sc_common import STATE_DIR, load_config  # noqa: E402
 
 PASTA_INDICES = u"00 - ÍNDICES"
@@ -325,6 +333,219 @@ def curar(cofre, clientes=None):
     return achados
 
 
+# ---------- skills e instructions dos MCP ----------
+
+CLAUDE_JSON = os.path.join(os.path.expanduser("~"), ".claude.json")
+ESTADO_MCP = os.path.join(STATE_DIR, "curadoria-mcp.json")
+# nomes com que o instalador e o extra rea registram os MCP no Claude
+MCP_DO_KIT = ("context7", "markitdown", "playwright", "rea")
+PREFIXO_SKILL = "skill://"
+PAGINAS_RESOURCES = 20
+LINHAS_DIFF = 30
+TIMEOUT_MCP = 60
+
+
+def mcps_do_kit(claude_json=None):
+    """[(nome, config)] dos MCP do kit registrados no Claude, na ordem de MCP_DO_KIT."""
+    try:
+        with io.open(claude_json or CLAUDE_JSON, encoding="utf-8") as f:
+            servidores = json.load(f).get("mcpServers") or {}
+    except (IOError, OSError, ValueError, AttributeError):
+        return []
+    return [(n, servidores[n]) for n in MCP_DO_KIT if isinstance(servidores.get(n), dict)]
+
+
+def abrir_sessao(cfg, timeout=TIMEOUT_MCP):
+    if cfg.get("url"):
+        return mcp_cliente.SessaoHttp(cfg["url"], timeout, cfg.get("headers"))
+    cmd = [shutil.which(cfg["command"]) or cfg["command"]] + list(cfg.get("args") or [])
+    env = dict(mcp_cliente.AMBIENTE_SUB, **(cfg.get("env") or {}))
+    return mcp_cliente.SessaoStdio(cmd, timeout, env)
+
+
+def _pedido(id_, metodo, params):
+    return {"jsonrpc": "2.0", "id": id_, "method": metodo, "params": params}
+
+
+def _resultado(resp, metodo):
+    if resp is None:
+        raise RuntimeError("sem resposta ao %s" % metodo)
+    if "error" in resp:
+        raise RuntimeError("%s: %s" % (metodo, resp["error"].get("message", resp["error"])))
+    return resp.get("result") or {}
+
+
+def _texto_do_recurso(resultado):
+    partes = []
+    for c in resultado.get("contents") or []:
+        if "text" in c:
+            partes.append(c["text"])
+        elif "blob" in c:
+            partes.append(base64.b64decode(c["blob"]).decode("utf-8", "replace"))
+    return u"".join(partes)
+
+
+def ler_mcp(sessao):
+    """{'instructions': texto ou None, 'skills': {uri: texto}, 'sem_resources': motivo ou None}.
+    Falha no meio do caminho levanta excecao; quem chama decide o que ela vira."""
+    try:
+        inicio = mcp_cliente.inicio()
+        ini = _resultado(sessao.pedir(inicio[0]), "initialize")
+        sessao.pedir(inicio[1])
+        lido = {"instructions": ini.get("instructions"), "skills": {}, "sem_resources": None}
+        if "resources" not in (ini.get("capabilities") or {}):
+            lido["sem_resources"] = u"não implementa resources"
+            return lido
+        uris, cursor, id_ = [], None, 2
+        for _ in range(PAGINAS_RESOURCES):
+            resp = sessao.pedir(_pedido(id_, "resources/list", {"cursor": cursor} if cursor else {}))
+            id_ += 1
+            if resp is not None and "error" in resp:
+                lido["sem_resources"] = u"resources/list recusado: %s" % (
+                    resp["error"].get("message", resp["error"]))
+                return lido
+            r = _resultado(resp, "resources/list")
+            uris += [x["uri"] for x in r.get("resources") or []
+                     if str(x.get("uri", "")).startswith(PREFIXO_SKILL)]
+            cursor = r.get("nextCursor")
+            if not cursor:
+                break
+        for uri in uris:
+            r = _resultado(sessao.pedir(_pedido(id_, "resources/read", {"uri": uri})),
+                           "resources/read")
+            id_ += 1
+            lido["skills"][uri] = _texto_do_recurso(r)
+        return lido
+    finally:
+        sessao.fechar()
+
+
+def sha256(texto):
+    return hashlib.sha256((texto or u"").encode("utf-8")).hexdigest()
+
+
+def diff_curto(antes, agora):
+    linhas = [l for l in difflib.unified_diff((antes or u"").splitlines(),
+                                              (agora or u"").splitlines(),
+                                              lineterm="", n=1)
+              if not l.startswith(("---", "+++"))]
+    if len(linhas) > LINHAS_DIFF:
+        linhas = linhas[:LINHAS_DIFF] + [u"… (+%d linhas)" % (len(linhas) - LINHAS_DIFF)]
+    return linhas
+
+
+def comparar_mcp(nome, anterior, lido):
+    """Achado de um servidor lido nesta rodada. anterior None = primeira rodada dele."""
+    skills = lido["skills"]
+    achado = {"nome": nome, "situacao": "base" if anterior is None else "igual",
+              "eventos": [], "skills": dict((u, sha256(t)) for u, t in skills.items()),
+              "tamanhos": dict((u, len(t.encode("utf-8"))) for u, t in skills.items()),
+              "instructions": None if lido["instructions"] is None else sha256(lido["instructions"]),
+              "sem_resources": lido["sem_resources"]}
+    if anterior is None:
+        return achado
+    antes = anterior.get("skills") or {}
+    for uri in sorted(set(skills) - set(antes)):
+        achado["eventos"].append(("nova", uri, sha256(skills[uri]), None))
+    for uri in sorted(set(antes) - set(skills)):
+        achado["eventos"].append(("removida", uri, sha256(antes[uri]), None))
+    for uri in sorted(set(skills) & set(antes)):
+        if sha256(skills[uri]) != sha256(antes[uri]):
+            achado["eventos"].append(("alterada", uri, sha256(skills[uri]),
+                                      diff_curto(antes[uri], skills[uri])))
+    inst_antes = anterior.get("instructions")
+    if (inst_antes is None) != (lido["instructions"] is None) or \
+            sha256(inst_antes) != sha256(lido["instructions"]):
+        achado["eventos"].append(("instructions", None, achado["instructions"],
+                                  diff_curto(inst_antes, lido["instructions"])))
+    if achado["eventos"]:
+        achado["situacao"] = "mudou"
+    return achado
+
+
+def vigiar_mcp(servidores, estado, abrir=abrir_sessao):
+    """(achados, estado novo). Servidor fora do ar fica 'nao_verificado' e mantem o estado
+    anterior, para a proxima rodada comparar com o ultimo texto conhecido."""
+    anteriores = estado.get("servidores") or {}
+    novo = {"servidores": dict(anteriores)}
+    achados = []
+    for nome, cfg in servidores:
+        try:
+            lido = ler_mcp(abrir(cfg))
+        # qualquer falha do servidor (rede, processo, protocolo) vira linha do relatorio
+        except Exception as e:  # noqa: BLE001
+            achados.append({"nome": nome, "situacao": "nao_verificado", "eventos": [],
+                            "motivo": (u"%s" % e)[:200] or e.__class__.__name__})
+            continue
+        achados.append(comparar_mcp(nome, anteriores.get(nome), lido))
+        novo["servidores"][nome] = {"instructions": lido["instructions"],
+                                    "skills": lido["skills"]}
+    return achados, novo
+
+
+def ler_estado_mcp(caminho=None):
+    try:
+        with io.open(caminho or ESTADO_MCP, encoding="utf-8") as f:
+            return json.load(f)
+    except (IOError, OSError, ValueError):
+        return {}
+
+
+def gravar_estado_mcp(estado, caminho=None):
+    caminho = caminho or ESTADO_MCP
+    pasta = os.path.dirname(caminho)
+    if not os.path.isdir(pasta):
+        os.makedirs(pasta)
+    with io.open(caminho, "w", encoding="utf-8") as f:
+        f.write(json.dumps(estado, ensure_ascii=False, indent=2, sort_keys=True) + u"\n")
+
+
+def _cerca(linhas):
+    """Cerca de crases maior que qualquer sequencia no texto vindo do servidor."""
+    maior = max([len(m) for l in linhas for m in re.findall(r"`+", l)] + [2])
+    return u"`" * (maior + 1)
+
+
+def linhas_mcp(achados):
+    alertas = sum(len(a["eventos"]) for a in achados)
+    linhas = [u"## Skills e instructions dos MCP (%d)" % alertas]
+    if not achados:
+        return linhas + [u"Nenhum MCP do kit registrado no Claude.", u""]
+    linhas.append(u"Texto que o servidor injeta na sessão sem passar por leitura. Só leitura: "
+                  u"o que fazer com cada mudança fica com você.")
+    for a in achados:
+        nome = a["nome"]
+        if a["situacao"] == "nao_verificado":
+            linhas.append(u"- **%s**: não verificado (%s)" % (nome, a["motivo"]))
+            continue
+        skills = u", ".join(u"`%s` sha256 `%s` (%d bytes)" % (u, a["skills"][u], a["tamanhos"][u])
+                            for u in sorted(a["skills"])) or u"nenhuma skill"
+        if a.get("sem_resources"):
+            skills = u"skills não verificadas (%s)" % a["sem_resources"]
+        inst = u"instructions sha256 `%s`" % a["instructions"] if a["instructions"] \
+            else u"sem instructions"
+        if a["situacao"] == "base":
+            linhas.append(u"- **%s**: base registrada; %s; %s" % (nome, skills, inst))
+        elif a["situacao"] == "igual":
+            linhas.append(u"- **%s**: sem mudança; %s; %s" % (nome, skills, inst))
+        for tipo, uri, hash_, diff in a["eventos"]:
+            if tipo == "nova":
+                linhas.append(u"- **%s**: skill nova `%s` sha256 `%s`; o texto está em "
+                              u"`state/curadoria-mcp.json`" % (nome, uri, hash_))
+            elif tipo == "removida":
+                linhas.append(u"- **%s**: skill removida `%s` (era sha256 `%s`)" % (nome, uri, hash_))
+            elif tipo == "alterada":
+                linhas.append(u"- **%s**: texto alterado em `%s`, agora sha256 `%s`" % (nome, uri, hash_))
+            else:
+                linhas.append(u"- **%s**: instructions alterado, agora %s" % (
+                    nome, u"sha256 `%s`" % hash_ if hash_ else u"ausente"))
+            if diff:
+                cerca = _cerca(diff)
+                linhas.extend([u"", cerca + u"diff"] + diff + [cerca, u""])
+    linhas.append(u"")
+    return linhas
+
+
 def relatorio(achados, quando=None):
     quando = quando or time.strftime("%Y-%m-%d")
     linhas = [u"# Curadoria do cofre (%s)" % quando, u"",
@@ -368,6 +589,8 @@ def relatorio(achados, quando=None):
           lambda i: u"- %s" % i,
           u"Sem `stack:`, o início da sessão não consegue pôr a nota à frente no repositório "
           u"da mesma stack nem recuá-la nos outros. Use `qualquer` quando valer em todos.")
+    if "mcp" in achados:
+        linhas.extend(linhas_mcp(achados["mcp"]))
     if achados["sem_repo"]:
         linhas.append(u"_Projetos sem pasta localizada (versão não conferida): %s._"
                       % u", ".join(sorted(achados["sem_repo"])))
@@ -379,6 +602,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--cofre")
     ap.add_argument("--sem-gravar", action="store_true")
+    ap.add_argument("--sem-mcp", action="store_true",
+                    help="nao consulta os MCP (sem rede)")
     args = ap.parse_args(argv)
     config = {}
     try:
@@ -389,7 +614,13 @@ def main(argv=None):
     if not cofre or not os.path.isdir(cofre):
         sys.stderr.write("cofre nao encontrado: %s\n" % cofre)
         return 2
-    texto = relatorio(curar(cofre, config.get("clientes")))
+    achados = curar(cofre, config.get("clientes"))
+    if not args.sem_mcp:
+        achados["mcp"], estado = vigiar_mcp(mcps_do_kit(), ler_estado_mcp())
+        # --sem-gravar tambem nao avanca a base: a rodada seguinte ainda ve a mudanca
+        if not args.sem_gravar:
+            gravar_estado_mcp(estado)
+    texto = relatorio(achados)
     if not args.sem_gravar:
         if not os.path.isdir(STATE_DIR):
             os.makedirs(STATE_DIR)

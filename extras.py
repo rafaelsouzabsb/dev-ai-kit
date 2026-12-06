@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 import plataforma
@@ -247,6 +248,21 @@ def _plano(k, m, extra, entrada):
 
 
 mover = os.replace
+ESPERA_RENAME = (30, 0.1)
+
+
+def _mover_com_espera(origem, destino):
+    """Antivirus e indexador do Windows abrem o arquivo recem-copiado para varrer; enquanto o
+    handle vive, renomear a pasta que o contem da acesso negado (mesmo com FILE_SHARE_DELETE).
+    O handle solta em milissegundos, mas na maquina carregada demora: espera antes de desistir."""
+    tentativas, pausa = ESPERA_RENAME
+    for i in range(tentativas):
+        try:
+            return mover(origem, destino)
+        except PermissionError:
+            if i == tentativas - 1:
+                raise
+            time.sleep(pausa)
 
 
 def trocar_pasta(origem, destino):
@@ -260,12 +276,12 @@ def trocar_pasta(origem, destino):
     try:
         shutil.copytree(origem, novo)
         if os.path.isdir(destino):
-            mover(destino, velho)
+            _mover_com_espera(destino, velho)
         try:
-            mover(novo, destino)
+            _mover_com_espera(novo, destino)
         except OSError:
             if os.path.isdir(velho):
-                mover(velho, destino)
+                _mover_com_espera(velho, destino)
             raise
     finally:
         shutil.rmtree(obra, ignore_errors=True)

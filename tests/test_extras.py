@@ -283,6 +283,39 @@ class Extras(BaseExtras):
         self.addCleanup(setattr, extras, "mover", real)
         extras.mover = mover
 
+    def _mover_negado(self, vezes):
+        """Antivirus segurando um arquivo da pasta: o rename da acesso negado `vezes` vezes."""
+        chamadas = []
+        real = extras.mover
+
+        def mover(a, b):
+            chamadas.append((a, b))
+            if len(chamadas) <= vezes:
+                raise PermissionError(13, "Acesso negado")
+            return real(a, b)
+        self.addCleanup(setattr, extras, "mover", real)
+        self.addCleanup(setattr, extras, "ESPERA_RENAME", extras.ESPERA_RENAME)
+        extras.mover = mover
+        extras.ESPERA_RENAME = (5, 0)
+        return chamadas
+
+    def test_acesso_negado_passageiro_no_rename_espera_e_instala(self):
+        self._mover_negado(3)
+        self.instalar()
+        for d in (self.dest_claude, self.dest_agents):
+            self.assertEqual(instalar.ler(os.path.join(d, "SKILL.md")),
+                             "---\nname: grilling\n---\nperguntas\n")
+        self.assertEqual(instalar.PENDENCIAS, [])
+        self.assertEqual(instalar.ler_estado()["extras"]["grilling"]["commit"], SHA)
+
+    def test_acesso_negado_que_nao_passa_vira_falha(self):
+        self.m["ferramentas"] = {"claude"}
+        chamadas = self._mover_negado(99)
+        self.instalar()
+        self.assertEqual(len(chamadas), 5)
+        self.assertFalse(os.path.exists(self.dest_claude))
+        self.assertTrue(any(t == "falha" and "grilling" in x for t, x in instalar.PENDENCIAS))
+
     def test_troca_que_falha_mantem_a_versao_anterior(self):
         self.m["ferramentas"] = {"claude"}
         self.instalar()

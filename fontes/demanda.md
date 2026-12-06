@@ -105,8 +105,8 @@ esperar; o usuário interrompe se discordar.
 3. Implemente direto: é mudança acoplada.
 4. Rode build e testes.
 <!-- claude -->
-5. Peça uma revisão independente do diff a um subagente (`opus`), com o briefing do
-   `CLAUDE.md`, e corrija os achados.
+5. Peça uma revisão independente do diff a um subagente (`opus`, esforço `high`),
+   com o briefing do `CLAUDE.md`, e corrija os achados.
 <!-- /claude -->
 <!-- agentes -->
 5. Peça a um subagente uma revisão independente do diff, com objetivo, critério de

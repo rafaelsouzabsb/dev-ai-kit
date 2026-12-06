@@ -554,7 +554,7 @@ FONTES = {
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.1"
+KIT_PLUGIN_VERSAO = "1.0.2"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
 
@@ -2626,103 +2626,20 @@ def mcp_codex(m, aplicar):
 
 # ------------------------------------------------------------------ teste dos MCP
 
-MCP_PROTOCOLO = "2025-06-18"
+# o cliente mora nos hooks porque a curadoria instalada tambem o usa, sem o repositorio
+sys.path.insert(0, os.path.join(REPO, "claude", "hooks", "segundo-cerebro"))
+import mcp_cliente  # noqa: E402
 
-
-def mcp_inicio():
-    return [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": MCP_PROTOCOLO, "capabilities": {},
-                "clientInfo": {"name": "dev-ai-setup", "version": "1"}}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"}]
-
-
-def mcp_chamada(id_, ferramenta, argumentos):
-    return {"jsonrpc": "2.0", "id": id_, "method": "tools/call",
-            "params": {"name": ferramenta, "arguments": argumentos}}
-
-
-def mcp_texto(resposta):
-    """Texto do resultado de um tools/call; erro do protocolo ou da ferramenta vira excecao."""
-    if resposta is None:
-        raise RuntimeError("sem resposta ao tools/call")
-    if "error" in resposta:
-        raise RuntimeError(resposta["error"].get("message", resposta["error"]))
-    resultado = resposta.get("result", {})
-    texto = "\n".join(c.get("text", "") for c in resultado.get("content", [])
-                      if c.get("type") == "text")
-    if resultado.get("isError"):
-        raise RuntimeError(texto[:300])
-    return texto
-
-
-def resposta_http(corpo, tipo):
-    """Mensagens JSON-RPC de uma resposta do HTTP do MCP, em JSON puro ou em SSE."""
-    if "text/event-stream" in (tipo or ""):
-        return [json.loads(l[5:].strip()) for l in corpo.splitlines()
-                if l.startswith("data:") and l[5:].strip()]
-    return [json.loads(corpo)] if corpo.strip() else []
-
-
-def mcp_http(url, mensagens, timeout=30):
-    """Manda as mensagens em sequencia pelo HTTP do MCP e devolve as respostas por id."""
-    import urllib.request
-    sessao, respostas = None, {}
-    for msg in mensagens:
-        cab = {"Content-Type": "application/json",
-               "Accept": "application/json, text/event-stream",
-               "MCP-Protocol-Version": MCP_PROTOCOLO}
-        if sessao:
-            cab["Mcp-Session-Id"] = sessao
-        req = urllib.request.Request(url, json.dumps(msg).encode("utf-8"), cab)
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            sessao = r.headers.get("Mcp-Session-Id") or sessao
-            for resp in resposta_http(r.read().decode("utf-8"), r.headers.get("Content-Type")):
-                if "id" in resp and "method" not in resp:
-                    respostas[resp["id"]] = resp
-    return respostas
+MCP_PROTOCOLO = mcp_cliente.PROTOCOLO
+mcp_inicio = mcp_cliente.inicio
+mcp_chamada = mcp_cliente.chamada
+mcp_texto = mcp_cliente.texto
+resposta_http = mcp_cliente.resposta_http
+mcp_http = mcp_cliente.http
 
 
 def mcp_stdio(cmd, mensagens, timeout=120):
-    """Roda o servidor MCP, manda as mensagens uma a uma e devolve as respostas por id."""
-    import queue
-    import threading
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, env=AMBIENTE_SUB)
-    linhas = queue.Queue()
-
-    def ler_saida():
-        for linha in iter(proc.stdout.readline, b""):
-            linhas.put(linha)
-        linhas.put(None)
-    threading.Thread(target=ler_saida, daemon=True).start()
-    respostas, limite = {}, time.time() + timeout
-    try:
-        for msg in mensagens:
-            proc.stdin.write((json.dumps(msg) + "\n").encode("utf-8"))
-            proc.stdin.flush()
-            while "id" in msg and msg["id"] not in respostas:
-                linha = linhas.get(timeout=max(0.1, limite - time.time()))
-                if linha is None:
-                    raise RuntimeError("o servidor saiu sem responder")
-                try:
-                    resp = json.loads(linha.decode("utf-8"))
-                except ValueError:
-                    continue
-                if "id" in resp and "method" not in resp:
-                    respostas[resp["id"]] = resp
-        return respostas
-    except queue.Empty:
-        raise RuntimeError("sem resposta em %ds" % timeout)
-    except OSError as e:
-        raise RuntimeError("o servidor fechou a entrada: %s" % e)
-    finally:
-        proc.kill()
-        proc.wait()
-        for f in (proc.stdin, proc.stdout):
-            try:
-                f.close()
-            except OSError:
-                pass
+    return mcp_cliente.stdio(cmd, mensagens, timeout, AMBIENTE_SUB)
 
 
 def testar_context7():

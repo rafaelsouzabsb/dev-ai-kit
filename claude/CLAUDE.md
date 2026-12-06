@@ -31,16 +31,18 @@ Delegue só quando as três condições valem:
 
 Quando um caso cair nas duas listas: se a alteração é mecânica e a regra cabe em uma frase, delegue; se depende do que foi entendido na conversa, faça direto.
 
-### Modelo por subagente
+### Modelo e esforço por subagente
 
-- `haiku`: mecânico e repetitivo (buscas, renomeações, boilerplate, resumos).
-- `sonnet`: implementação multi-arquivo, testes, refatoração, documentação.
-- `opus`: revisão de código e debug que exige julgamento.
-- `fable`: segunda opinião de arquitetura e bugs complexos sem causa aparente.
+- `haiku`, esforço `low`: mecânico e repetitivo (buscas, renomeações, boilerplate, resumos).
+- `sonnet`, esforço `medium`: implementação multi-arquivo, testes, refatoração, documentação.
+- `opus`, esforço `high`: revisão de código, verificação e debug que exige julgamento.
+- `fable`, esforço `high`: segunda opinião de arquitetura e bugs complexos sem causa aparente.
 
-Escolha o menor modelo que resolve e informe `model` quando a tarefa cair claramente em uma dessas faixas. Na dúvida, deixe o padrão do tipo de agente. Se o modelo escolhido não estiver disponível, use o próximo acima, na ordem da lista (haiku, sonnet, opus, fable); se nenhum servir, faça você mesmo e avise.
+Escolha o menor modelo que resolve e informe `model` e `effort` quando a tarefa cair claramente em uma dessas faixas. Na dúvida, deixe o padrão do tipo de agente. `xhigh` e `max` só em tarefa longa e autônoma, com critério de pronto fechado. A regra vale para subagentes: o esforço da sessão principal é escolha do usuário. Se o modelo escolhido não estiver disponível, use o próximo acima, na ordem da lista (haiku, sonnet, opus, fable); se nenhum servir, faça você mesmo e avise.
 
-Resultado fraco, seu ou do subagente, pede diagnóstico antes de repetir: faltou saber ou faltou tentar? Faltou saber (API errada, conceito confundido): suba o modelo. Faltou tentar (parou cedo, não conferiu, pulou caso): suba o esforço (`effort` do Agent) ou peça a verificação que faltou. Repetir com o mesmo modelo e o mesmo esforço repete o resultado.
+Faça rápido, verifique caro: a primeira versão sai no esforço da faixa dela, e a conferência final (revisão do diff, verificação) sai em `opus` com esforço `high`, mesmo quando a implementação rodou mais barata.
+
+Resultado fraco, seu ou do subagente, pede diagnóstico antes de repetir: faltou contexto, faltou saber ou faltou tentar? Faltou contexto (briefing incompleto ou ambíguo): reescreva o briefing, sem subir modelo nem esforço. Faltou saber (API errada, conceito confundido): suba o modelo. Faltou tentar (parou cedo, não conferiu, pulou caso): suba o esforço (`effort` do Agent) ou peça a verificação que faltou. Repetir com o mesmo modelo e o mesmo esforço repete o resultado.
 
 ### Briefing do subagente
 

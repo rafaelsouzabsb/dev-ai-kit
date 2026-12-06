@@ -53,7 +53,7 @@ Os scripts ficam em `~/.claude/hooks/segundo-cerebro/`.
 
 **Copilot.** `~/.copilot/hooks/segundo-cerebro.json`, todo do kit, lido pela CLI e pelo VS Code. O `sessionStart` injeta o protocolo e os índices; as regras já vêm do `copilot-instructions.md`. O `agentStop` cobra com `decision: block`, decidindo pelo git.
 
-**Curadoria do cofre.** Este comando lê o cofre, sem modelo e sem rede, e não altera nenhuma nota:
+**Curadoria do cofre.** Este comando lê o cofre, sem modelo, e não altera nenhuma nota nem configuração:
 
 ```bash
 python ~/.claude/hooks/segundo-cerebro/curadoria.py
@@ -66,7 +66,10 @@ O relatório sai no stdout e em `state/curadoria-AAAA-MM-DD.md`, com:
 - nota sem linha em nenhum índice.
 - o mesmo título em duas pastas (o hook indexa pelo título, e só uma chega ao contexto);
 - nota técnica (`01 - PADRÕES`, `05 - STACK`, `06 - APRENDIZADOS`) de escopo `global` com `stack` técnica e sem promoção registrada no `## Histórico` (ferramental como git, Claude Code e Obsidian nasce global e fica de fora);
-- nota técnica sem `stack`, que o início da sessão não consegue ranquear.
+- nota técnica sem `stack`, que o início da sessão não consegue ranquear;
+- **skills e instructions dos MCP:** para cada MCP do kit registrado no Claude (`context7`, `markitdown`, `playwright`, `rea`, lidos do `~/.claude.json`), faz o handshake MCP, guarda o campo `instructions` do `initialize` e lê com `resources/read` cada recurso `skill://` do `resources/list`. O sha256 de cada texto é comparado com o da rodada anterior, guardada em `state/curadoria-mcp.json`, e o relatório aponta skill nova, skill removida, texto alterado (com um diff curto) e `instructions` alterado. A primeira rodada de cada servidor só registra a base. Servidor fora do ar, ou que cai no meio, vira linha "não verificado" e mantém a base anterior; servidor sem `resources` fica com as skills como "não verificadas". É a única parte que usa a rede; `--sem-mcp` a pula, e `--sem-gravar` também não avança a base.
+
+O Claude Code carrega essas skills sem passar por leitura (Skills over MCP), e o servidor já injeta o `instructions` do mesmo jeito, por isso o kit vigia os dois em vez de copiar a skill para local. Para quem quiser desligar: a chave `disableDirectMcpSkills: true` só vale em configuração gerenciada (managed settings ou MDM, não no `settings.json` do usuário), desliga as skills de todos os MCP que não são conectores do claude.ai e mantém as ferramentas deles ([referência](https://code.claude.com/docs/en/settings-reference#disabledirectmcpskills), conferida em 2026-12-05). O kit não a liga.
 
 Contradição entre notas exige leitura e fica fora do script. A rodada mensal é o extra `curadoria`, oferecido só com o segundo cérebro: o `--aplicar` pergunta e, aceito, agenda `curadoria.py` no dia 1, às 9h, no agendador do sistema (`schtasks` no Windows, LaunchAgent no macOS, uma linha de crontab no Linux), sem modelo. A primeira sessão depois de cada relatório novo mostra uma linha com a data, o número de avisos e o caminho; `--desligar=curadoria` e `--remover` tiram a tarefa. Se o app do Claude ainda tem a tarefa `curadoria-mensal-cofre` (Scheduled tasks), o kit avisa para apagá-la lá, para o relatório não sair duas vezes. Se a máquina estiver desligada às 9h do dia 1, a rodada daquele mês não acontece; rode `curadoria.py` à mão. No macOS, com o cofre em `~/Documents`, na Mesa ou no iCloud Drive, o LaunchAgent pode ser barrado pela privacidade do sistema (TCC) e a rodada falha calada: dê Acesso Total ao Disco ao Python dos hooks ou rode `curadoria.py` à mão.
 
