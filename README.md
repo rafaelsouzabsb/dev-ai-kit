@@ -13,7 +13,7 @@ Configuração do Claude Code, do Codex, do Cursor e do GitHub Copilot que uso e
 | **Segundo cérebro** | as quatro ferramentas (opcional) | Cofre de notas no Obsidian, com hooks que injetam os índices no início da sessão e cobram o registro no fim, mais o `_SISTEMA` (protocolo, regras de trabalho e de código, templates). |
 | **Guarda** | as quatro ferramentas | Pede confirmação (no Codex, nega e pede o sim em texto) antes de migration, DACPAC, escrita em banco, push forçado ou que apaga branch, `reset --hard`, git que descarta alteração (`clean`, `checkout --`, `restore`) e leitura de `.env` e de segredo do .NET. |
 | **Context7 e MarkItDown** | as quatro ferramentas | MCP com a documentação da biblioteca na versão do projeto, e conversão local de PDF, Word, Excel e PowerPoint em Markdown. A curadoria mensal avisa quando um MCP do kit muda a skill ou as instruções que publica; para desligar as skills de MCP existe a chave `disableDirectMcpSkills`, só em configuração gerenciada, que o kit não liga ([detalhes](guia/como-funciona.md#segundo-cérebro-em-cada-ferramenta)). |
-| **Compactação local** | só Claude | Compacta em ~75% da janela e guarda o que o `/compact` costuma perder. Tudo na máquina, sem modelo e sem enviar nada a terceiros. |
+| **Compactação local** | só Claude | Compacta em ~40% da janela e guarda o que o `/compact` costuma perder. Tudo na máquina, sem modelo e sem enviar nada a terceiros. |
 
 **O que nunca entra aqui:** as notas do cofre e o mapa de clientes de cada máquina. Cada cofre nasce vazio e aprende com o trabalho daquela máquina.
 

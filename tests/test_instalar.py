@@ -275,11 +275,11 @@ class Mesclas(unittest.TestCase):
         self.assertEqual(len(novo["hooks"]["SessionStart"]), 2)
         self.assertEqual([h["command"] for g in novo["hooks"]["PostCompact"] for h in g["hooks"]],
                          [instalar.cmd_hook("post_compact.py")])
-        self.assertEqual(novo["autoCompactWindow"], 750000)
+        self.assertEqual(novo["autoCompactWindow"], 400000)
         instalar.gravar(instalar.SETTINGS, json.dumps(novo))
         self.assertEqual(instalar.settings_mesclado(COM_UM)[1], novo)
-        instalar.gravar(instalar.SETTINGS, json.dumps({"autoCompactWindow": 400000}))
-        self.assertEqual(instalar.settings_mesclado(SEM_COFRE)[1]["autoCompactWindow"], 400000)
+        instalar.gravar(instalar.SETTINGS, json.dumps({"autoCompactWindow": 750000}))
+        self.assertEqual(instalar.settings_mesclado(SEM_COFRE)[1]["autoCompactWindow"], 750000)
 
     def test_compactacao_por_ociosidade_desligada_sem_atropelar_a_maquina(self):
         self.assertIs(instalar.settings_mesclado(SEM_COFRE)[1]["idleCompaction"], False)

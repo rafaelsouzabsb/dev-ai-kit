@@ -780,8 +780,10 @@ def settings_mesclado(m):
     # Sessao parada por 1 h com mais de 200K tokens era compactada sem estar cheia (medido
     # em 2026-11-22: de 202K a 687K numa janela de 1M). setdefault: quem religar na maquina fica.
     novo.setdefault("idleCompaction", False)
-    # Compacta em ~75% da janela de 1M, no lugar do pedido manual de resumo e /compact.
-    novo.setdefault("autoCompactWindow", 750000)
+    # Compacta em ~40% da janela de 1M: turno mais barato e contexto mais enxuto; a perda
+    # de cada compactacao a mais e o que o pre_compact e a reinjecao devolvem.
+    # modelSettings.<modelo>.autoCompactWindow, quando o app grava, vence esta chave.
+    novo.setdefault("autoCompactWindow", 400000)
     hooks = novo.setdefault("hooks", {})
     # a guarda vale com ou sem o cofre: ela trava a regra de confirmacao do REGRAS-TRABALHO
     grupos = []
