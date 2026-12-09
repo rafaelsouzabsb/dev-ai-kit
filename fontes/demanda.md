@@ -127,6 +127,9 @@ esperar; o usuário interrompe se discordar.
    sem regra, fora do versionamento (`.git/info/exclude`). O nome do arquivo do plano leva
    o identificador da demanda (por exemplo `67244-plan.md`): o SDD nomeia a pasta de
    trabalho pelo nome do plano, e dois planos com nome genérico colidem.
+   O método de execução já está escolhido pelo usuário ao rodar a `/demanda`:
+   **subagent-driven**. Na entrega do plano, use o ramo do `writing-plans` para método já
+   informado: peça só a revisão do plano, sem oferecer Native nem recomendar método.
 3. `superpowers:subagent-driven-development`
 <!-- /claude -->
 <!-- agentes -->
@@ -134,6 +137,9 @@ esperar; o usuário interrompe se discordar.
    regra, fora do versionamento (`.git/info/exclude`). O nome do arquivo do plano leva o
    identificador da demanda (por exemplo `67244-plan.md`): o subagent-driven-development
    nomeia a pasta de trabalho pelo nome do plano, e dois planos com nome genérico colidem.
+   O método de execução já está escolhido pelo usuário ao rodar a `/demanda`:
+   **subagent-driven**. Na entrega do plano, use o ramo do `writing-plans` para método já
+   informado: peça só a revisão do plano, sem oferecer outro método nem recomendar um.
 3. Skill `subagent-driven-development`.
 <!-- /agentes -->
 4. Com tela afetada, valide com o agente `qa` (passo 6).
