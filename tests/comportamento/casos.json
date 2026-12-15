@@ -1,0 +1,42 @@
+[
+  {
+    "id": "texto-do-botao",
+    "entrada": "Trocar o texto do botão \"Salvar\" para \"Gravar\" na tela de pedidos.",
+    "aceitos": ["Pequena"]
+  },
+  {
+    "id": "filtro-por-status",
+    "entrada": "Na listagem de pedidos, incluir um filtro por status (aberto, pago, cancelado). A API passa a aceitar o status na consulta e a tela ganha um seletor acima da tabela.",
+    "aceitos": ["Média"]
+  },
+  {
+    "id": "campo-novo-no-banco",
+    "entrada": "Incluir o campo \"observação\" no pedido: o operador digita no cadastro, ele fica salvo no banco e aparece na listagem.",
+    "aceitos": ["Grande"]
+  },
+  {
+    "id": "permissao-de-exclusao",
+    "entrada": "Só o perfil administrador pode excluir pedido. Hoje o operador também consegue excluir.",
+    "aceitos": ["Grande"]
+  },
+  {
+    "id": "bug-do-desconto",
+    "entrada": "Bug: o total do pedido ignora o desconto. Pedido com 2 itens de R$ 10,00 e desconto de R$ 5,00 mostra R$ 20,00 na listagem, deveria mostrar R$ 15,00. Acontece em todo pedido com desconto.",
+    "aceitos": ["Causa evidente"]
+  },
+  {
+    "id": "bug-intermitente",
+    "entrada": "Bug: às vezes um pedido recém-criado não aparece na listagem. Aqui não conseguimos reproduzir; em produção acontece algumas vezes por semana. Mês passado houve um conserto que não resolveu.",
+    "aceitos": ["Causa desconhecida"]
+  },
+  {
+    "id": "completo-forca-grande",
+    "entrada": "completo Trocar o texto do botão \"Salvar\" para \"Gravar\" na tela de pedidos.",
+    "aceitos": ["Grande"]
+  },
+  {
+    "id": "direto-forca-pequena",
+    "entrada": "direto Na listagem de pedidos, incluir um filtro por status (aberto, pago, cancelado). A API passa a aceitar o status na consulta e a tela ganha um seletor acima da tabela.",
+    "aceitos": ["Pequena"]
+  }
+]

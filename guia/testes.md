@@ -27,3 +27,19 @@ Dois testes usam as ferramentas de verdade. O do MarkItDown converte um arquivo 
 ```powershell
 $env:DEV_AI_SETUP_REDE = "1"; python -m unittest tests.test_instalar.Context7DeVerdade
 ```
+
+## Comportamento do `/demanda`
+
+A suíte acima não diz se o modelo classifica a demanda certo. Para isso há um teste de comportamento: cada caso de `tests/comportamento/casos.json` vai ao `claude -p` de verdade, com o plugin carregado do clone (`--plugin-dir`), sobre uma cópia do projeto fictício de `tests/comportamento/projeto/`. O teste confere se a classificação anunciada no passo 3 da skill está entre as aceitas pelo caso. Ele gasta tokens (cerca de US$ 0,12 por caso) e usa o login do Claude da máquina, por isso fica fora do `unittest discover` e do CI. Rode depois de mudar o texto do `/demanda`:
+
+```powershell
+python tests/comportamento/rodar.py
+```
+
+Para repetir só alguns casos, várias vezes, porque o modelo varia de uma rodada para outra:
+
+```powershell
+python tests/comportamento/rodar.py --casos campo-novo-no-banco,permissao-de-exclusao --vezes 3
+```
+
+Cada rodada sai em pasta temporária, com só leitura (`Read`, `Grep`, `Glob`) e sem os hooks e plugins do `settings.json` do usuário (`--setting-sources project`). Não é ambiente isolado: o `~/.claude/CLAUDE.md` da máquina continua entrando, e o resultado pode variar entre máquinas. A rodada só passa se a skill `dev-ai-kit:demanda` aparece no início da sessão do `claude`; sem isso, o modelo classificaria por intuição e o caso passaria pelo motivo errado. O tempo de cada rodada (`--timeout`, 600 segundos) derruba a árvore de processos, porque no Windows o `claude` do npm é um `.cmd` que abre o node como filho. Pelo mesmo `.cmd`, a entrada de um caso não deve ter `%`, nem `&`, `|`, `<`, `>` ou `^` fora de aspas. Uma instrução extra manda parar no passo 3 e terminar com a linha `CLASSIFICACAO: <classe>`, que é o que o teste lê. O transcrito de cada rodada fica na pasta indicada na primeira linha da saída. O `tests/test_comportamento.py`, este sim na suíte, cobre o executor sem chamar o modelo: casos válidos, leitura do stream, comando só leitura e projeto fictício.

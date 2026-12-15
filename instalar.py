@@ -554,7 +554,7 @@ FONTES = {
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.4"
+KIT_PLUGIN_VERSAO = "1.0.5"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
 

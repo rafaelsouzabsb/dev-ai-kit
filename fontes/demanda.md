@@ -67,12 +67,15 @@ comportamento observado, onde e quando aconteceu.
 
 | Tamanho | Sinais |
 |---|---|
-| Pequena | Regra clara, até ~3 arquivos, nenhuma decisão de desenho em aberto |
-| Média | Back e front juntos, 4 a 10 arquivos acoplados, ou uma decisão pequena |
-| Grande | Desenho em aberto, frentes independentes entre si, ou risco de dado, permissão, migration ou integração externa |
+| Pequena | Regra clara, até ~3 arquivos de uma camada só (só back ou só front), nenhuma decisão de desenho em aberto |
+| Média | Back e front juntos (mesmo com poucos arquivos), 4 a 10 arquivos acoplados, ou uma decisão pequena |
+| Grande | Desenho em aberto, frentes independentes entre si, integração externa, ou mudança de schema, de permissão ou de dado existente |
 
 - Na dúvida entre dois tamanhos, suba.
-- Risco de dado, permissão ou migration é sempre grande, mesmo com poucos arquivos.
+- Mudança de schema (qualquer migration, mesmo uma coluna opcional), de permissão ou de dado
+  existente é sempre grande, mesmo com poucos arquivos e mesmo que o risco pareça baixo. Não
+  reclassifique para baixo por julgar o risco pequeno: a regra existe porque esse julgamento
+  falha.
 
 ### Bug
 
@@ -81,6 +84,11 @@ comportamento observado, onde e quando aconteceu.
 | Causa evidente | O defeito aparece na leitura do código ou na reprodução, e o conserto é local |
 | Causa desconhecida | Não reproduz, é intermitente, depende de dado ou de ambiente, ou já houve conserto que "não resolveu" |
 
+- Conserto que muda schema, permissão ou dado existente segue o caminho grande de feature,
+  mesmo com causa evidente.
+- Pedido para restringir ou liberar acesso é mudança de permissão, ainda que venha descrito
+  como defeito.
+
 ### Anunciar e seguir
 
 Diga em uma linha a classificação e o porquê, por exemplo: "Média: back e front, cerca de
@@ -88,8 +96,8 @@ Diga em uma linha a classificação e o porquê, por exemplo: "Média: back e fr
 esperar; o usuário interrompe se discordar.
 
 - `completo` força o caminho grande.
-- `direto` força o caminho pequeno, mas se aparecer risco de dado, permissão ou migration,
-  avise e espere antes de seguir.
+- `direto` força o caminho pequeno, mas se aparecer mudança de schema, de permissão ou de
+  dado existente, avise e espere antes de seguir.
 
 ## 4. Caminhos de feature
 
