@@ -2,6 +2,9 @@ name: testes
 
 on:
   push:
+    # tag do --publicar aponta para o commit que o push da main ja testa: rodar de novo so
+    # dobrava a fila de macOS
+    branches: ["**"]
     paths-ignore: ["**.md"]
   pull_request:
     paths-ignore: ["**.md"]
@@ -25,10 +28,13 @@ jobs:
       # completa roda no publico (gratis, o --publicar leva este arquivo) e no disparo manual.
       # 3.9 e o python3 das Command Line Tools do macOS; o ubuntu-latest virou 26.04, e o
       # setup-python nao tem 3.9 para ele.
+      # macOS no Intel: desde 2026-11 o arm64 hospedado fica ~15 min na fila e cancela o job
+      # sem passo nenhum ("not acquired by Runner of type hosted"); o Intel pega maquina na
+      # hora. O codigo do kit nao depende da arquitetura. A imagem Intel sai em 2027.
       matrix:
         include: >-
           ${{ fromJSON((inputs.completa || !github.event.repository.private)
-          && '[{"os":"windows-latest","python":"3.9"},{"os":"windows-latest","python":"3.12"},{"os":"macos-latest","python":"3.9"},{"os":"macos-latest","python":"3.12"},{"os":"ubuntu-24.04","python":"3.9"},{"os":"ubuntu-latest","python":"3.12"}]'
+          && '[{"os":"windows-latest","python":"3.9"},{"os":"windows-latest","python":"3.12"},{"os":"macos-15-intel","python":"3.9"},{"os":"macos-15-intel","python":"3.12"},{"os":"ubuntu-24.04","python":"3.9"},{"os":"ubuntu-latest","python":"3.12"}]'
           || '[{"os":"ubuntu-latest","python":"3.12"}]') }}
     runs-on: ${{ matrix.os }}
     steps:

@@ -4,7 +4,7 @@
 python -m unittest discover tests
 ```
 
-Rode antes de commitar mudança no instalador ou nos hooks. Os testes rodam em pastas temporárias e não tocam em `~/.claude`, `~/.codex` nem no cofre. O GitHub Actions (`.github/workflows/testes.yml`) roda a mesma suíte no Windows, no macOS e no Ubuntu, com Python 3.9 e 3.12, a cada push no repositório público. No privado, onde o minuto de macOS conta 10 vezes na cota do plano, o push roda só Ubuntu com 3.12, e a matriz completa sai pelo disparo manual (Actions → testes → Run workflow). Commit só de `.md` não dispara. Ele não substitui abrir as ferramentas: ver os hooks disparando no Claude, no Codex, no Cursor e no Copilot continua manual.
+Rode antes de commitar mudança no instalador ou nos hooks. Os testes rodam em pastas temporárias e não tocam em `~/.claude`, `~/.codex` nem no cofre. O GitHub Actions (`.github/workflows/testes.yml`) roda a mesma suíte no Windows, no macOS e no Ubuntu, com Python 3.9 e 3.12, a cada push de branch no repositório público. O push da tag não dispara: ela aponta para o commit que o push da `main` já testa. O macOS roda no `macos-15-intel`, porque desde 2026-11 o arm64 hospedado do GitHub fica uns 15 minutos na fila e cancela o job sem rodar nada. A imagem Intel sai em 2027; nessa hora o rótulo volta para o arm64 ou passa para a imagem Intel seguinte. No privado, onde o minuto de macOS conta 10 vezes na cota do plano, o push roda só Ubuntu com 3.12, e a matriz completa sai pelo disparo manual (Actions → testes → Run workflow). Commit só de `.md` não dispara. Ele não substitui abrir as ferramentas: ver os hooks disparando no Claude, no Codex, no Cursor e no Copilot continua manual.
 
 | Área | O que os testes cobrem |
 |---|---|
