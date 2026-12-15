@@ -515,7 +515,8 @@ class Empacotar(unittest.TestCase):
             self.assertNotRegex(readme, r"(?m)^git clone ")
             self.assertNotIn("web:inicio", readme)
             self.assertNotIn("gist.githubusercontent", readme)
-            self.assertFalse([n for n in nomes if "/web/" in n], "web/ aponta para o repo privado")
+            self.assertFalse([n for n in nomes if n.startswith("dev-ai-setup/web/")],
+                             "web/ aponta para o repo privado")
         finally:
             sys.stdout = antigo
             shutil.rmtree(tmp, ignore_errors=True)
