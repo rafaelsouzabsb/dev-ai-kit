@@ -82,6 +82,9 @@ esperar; o usuário interrompe se discordar.
 4. Rode build e testes.
 5. Peça a um subagente uma revisão independente do diff, com objetivo, critério de
    aceite, convenções do projeto e o que já foi decidido, e corrija os achados.
+   No Codex, lance o revisor com `fork_turns: "none"`, `model: "gpt-6.3-astra"` e
+   `reasoning_effort: "high"`: sem isso ele cai no padrão barato do subagente. Se o Codex
+   recusar o modelo, use o mais forte que a lista do `spawn_agent` oferecer, ainda em `high`.
 6. Com tela afetada, valide com o agente `qa` (passo 6).
 
 **Grande**
@@ -94,7 +97,12 @@ esperar; o usuário interrompe se discordar.
    O método de execução já está escolhido pelo usuário ao rodar a `/demanda`:
    **subagent-driven**. Na entrega do plano, use o ramo do `writing-plans` para método já
    informado: peça só a revisão do plano, sem oferecer outro método nem recomendar um.
-3. Skill `subagent-driven-development`.
+3. Skill `subagent-driven-development`. No Codex, esta regra vence a do Superpowers de
+   sempre informar modelo e esforço: o implementador é lançado sem `model` e sem
+   `reasoning_effort`, para valer o padrão do `config.toml`; todo revisor (de spec, de
+   qualidade e o final, da branch inteira) é lançado com `fork_turns: "none"`,
+   `model: "gpt-6.3-astra"` e `reasoning_effort: "high"`. Se o Codex recusar o modelo, use o
+   mais forte que a lista do `spawn_agent` oferecer, ainda em `high`.
 4. Com tela afetada, valide com o agente `qa` (passo 6).
 
 Sem o Superpowers instalado nesta ferramenta, avise o usuário e siga o caminho médio com plano em

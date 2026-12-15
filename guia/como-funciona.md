@@ -161,6 +161,22 @@ python instalar.py --testar-mcp
 
 Ele fala o protocolo MCP com os servidores de verdade: no Context7, inicia a sessão HTTP e pede o `resolve-library-id` do React; no MarkItDown, converte um HTML de prova pela CLI e pelo MCP (`python -m markitdown_mcp` por stdio). Sai com 1 se algum falhar. O `--aplicar` roda o mesmo teste no fim, só para informar: rede fora do ar não desfaz a instalação. Dentro de cada ferramenta, a conferência é a lista de MCP dela (`claude mcp list` mostra `✓ Connected`; no Codex, `codex mcp list`).
 
+## Modelo do subagente no Codex
+
+Sem configuração, o subagente do Codex herda o modelo e o esforço do principal, o mais caro. A `/demanda` grande roda o `subagent-driven-development`, que lança um subagente por tarefa, e é aí que o custo aparece. O `--aplicar` grava na tabela `[agents]` do `~/.codex/config.toml`:
+
+```toml
+[agents]
+default_subagent_model = "gpt-6.2-sol"
+default_subagent_reasoning_effort = "medium"
+```
+
+É o equivalente do `sonnet`/`medium` do modo orquestrador do Claude. A revisão não fica no padrão: a `/demanda` do Codex lança todo revisor (do diff na média; de spec, de qualidade e o final no SDD) com `fork_turns: "none"`, `model: "gpt-6.3-astra"` e `reasoning_effort: "high"` (se o Codex recusar o modelo, o mais forte da lista do spawn, ainda em `high`), e o implementador sem modelo nem esforço, para valer o padrão. Essa regra vence a do Superpowers, que manda informar modelo e esforço em todo spawn. O pedido no spawn vence o padrão, mas só sem o histórico do pai: com `fork_turns: "all"`, o padrão do Codex, o spawn não aceita modelo nem esforço.
+
+Chave que já existe fica como está, com ou sem a outra. Se a tabela `[agents]` existir, as chaves entram nela; se não, ela vai para o fim do arquivo. O backup e o CRLF seguem o que vale para os MCP. Se o modelo não estiver no catálogo local (`~/.codex/models_cache.json`), o instalador avisa e grava só o esforço. `[agents]` definido por chave pontuada (`agents.x = …`) ou tabela inline não recebe nada, e o `--aplicar` avisa. Sem o `tomllib` (Python < 3.11), que validaria o resultado, o kit só mescla a forma simples: no máximo um `[agents]` e nenhuma string multilinha no arquivo. Com o [orquestrador](referencia.md) desligado, nada é gravado.
+
+Conferido na CLI 0.178 do app, no Windows, pelo `turn_context` gravado em `~/.codex/sessions`, e não pelo que o modelo diz de si, que errou: o subagente sem pedido rodou no padrão, e o subagente com pedido explícito rodou no modelo pedido. A [issue 19399](https://github.com/openai/codex/issues/19399), sobre arquivo de agente nomeado ignorado no Windows, não atinge esse padrão. O `qa.toml` do kit não fixa modelo e fica com o padrão.
+
 ## Compactação local (Claude)
 
 O resumo da compactação parafraseia, e o que se perde primeiro é o literal: caminho de arquivo, texto de erro, pedido do usuário. As peças abaixo cuidam disso, todas sem modelo próprio e sem rede.

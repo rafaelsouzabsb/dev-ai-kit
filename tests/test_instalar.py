@@ -351,7 +351,8 @@ class EdicaoNaMaquina(unittest.TestCase):
                  "instalar_superpowers_cursor", "instalar_superpowers_copilot",
                  "instalar_dependencias", "instalar_mcp_claude", "ajustar_superpowers",
                  "instalar_plugin_kit", "ajustar_plugin_kit", "dono_do_remoto",
-                 "instalar_markitdown", "mcp_codex", "markitdown_versao", "CLAUDE_JSON",
+                 "instalar_markitdown", "mcp_codex", "agentes_codex", "markitdown_versao",
+                 "CLAUDE_JSON",
                  "VENV_MARKITDOWN", "MAQUINA", "LAUNCHAGENTS")
         self.orig = {k: getattr(instalar, k) for k in nomes}
         del instalar.PENDENCIAS[:]
@@ -386,6 +387,7 @@ class EdicaoNaMaquina(unittest.TestCase):
         instalar.instalar_mcp_claude = lambda m, aplicar: False
         instalar.instalar_markitdown = lambda m, aplicar: False
         instalar.mcp_codex = lambda m, aplicar: False
+        instalar.agentes_codex = lambda m, aplicar: False
         instalar.markitdown_versao = lambda: None
         instalar.ajustar_superpowers = lambda m, aplicar, religar=False: False
         instalar.instalar_plugin_kit = lambda m, aplicar: False
@@ -1505,6 +1507,184 @@ class McpNasFerramentas(EdicaoNaMaquina):
         m = dict(SEM_COFRE, forcar=False, ferramentas={"codex"})
         self.assertFalse(instalar.mcp_codex(m, True))
         self.assertFalse(os.path.isdir(instalar.CODEX))
+
+    def _agentes(self, texto, catalogo=None, m=None):
+        """Roda agentes_codex com aplicar=True sobre o texto; devolve (pendente, bruto, saida)."""
+        instalar.agentes_codex = self.orig["agentes_codex"]
+        os.makedirs(instalar.CODEX)
+        cfg = os.path.join(instalar.CODEX, "config.toml")
+        if texto is not None:
+            with io.open(cfg, "w", encoding="utf-8", newline="") as f:
+                f.write(texto)
+        if catalogo is not None:
+            instalar.gravar(os.path.join(instalar.CODEX, "models_cache.json"),
+                            json.dumps({"models": [{"slug": s} for s in catalogo]}))
+        m = m or dict(SEM_COFRE, forcar=False, ferramentas={"codex"})
+        saida = io.StringIO()
+        sys.stdout, antigo = saida, sys.stdout
+        try:
+            pendente = instalar.agentes_codex(m, True)
+        finally:
+            sys.stdout = antigo
+        bruto = None
+        if os.path.isfile(cfg):
+            with io.open(cfg, encoding="utf-8", newline="") as f:
+                bruto = f.read()
+        return pendente, bruto, saida.getvalue()
+
+    def _agents_de(self, bruto):
+        import tomllib
+        return tomllib.loads(bruto.lstrip("\ufeff").replace("\r\n", "\n")).get("agents")
+
+    PADRAO_SUB = {"default_subagent_model": "gpt-6.2-sol",
+                  "default_subagent_reasoning_effort": "medium"}
+
+    def test_codex_recebe_o_padrao_do_subagente_uma_vez(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        original = 'model = "gpt"\r\n\r\n[mcp_servers.x]\r\ncommand = "x"\r\n'
+        pendente, bruto, _ = self._agentes(original, catalogo=["gpt-6.2-sol"])
+        self.assertTrue(pendente)
+        self.assertEqual(self._agents_de(bruto), self.PADRAO_SUB)
+        self.assertTrue(bruto.startswith(original), "o resto do arquivo fica")
+        self.assertNotIn("\n", bruto.replace("\r\n", ""), "o CRLF do Codex fica")
+        self.assertEqual(instalar.ler(os.path.join(instalar.BACKUP, "codex", "config.toml")),
+                         original.replace("\r\n", "\n"))
+        self.assertFalse(instalar.agentes_codex(dict(SEM_COFRE, forcar=False,
+                                                     ferramentas={"codex"}), True),
+                         "segunda vez nao muda nada")
+
+    def test_codex_simulacao_nao_grava_o_padrao(self):
+        instalar.agentes_codex = self.orig["agentes_codex"]
+        os.makedirs(instalar.CODEX)
+        cfg = os.path.join(instalar.CODEX, "config.toml")
+        instalar.gravar(cfg, 'model = "gpt"\n')
+        sys.stdout, antigo = io.StringIO(), sys.stdout
+        try:
+            self.assertTrue(instalar.agentes_codex(dict(SEM_COFRE, forcar=False,
+                                                        ferramentas={"codex"}), False))
+        finally:
+            sys.stdout = antigo
+        self.assertEqual(instalar.ler(cfg), 'model = "gpt"\n')
+
+    def test_codex_entra_na_tabela_agents_que_ja_existe(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        texto = ('[agents]  # meus agentes\nmax_threads = 4\n\n'
+                 '[agents.worker]\nconfig_file = "w.toml"\n')
+        _, bruto, _ = self._agentes(texto)
+        agents = self._agents_de(bruto)
+        self.assertEqual(bruto.count("[agents]"), 1, "sem cabecalho duplicado")
+        self.assertEqual(agents["max_threads"], 4)
+        self.assertEqual(agents["worker"], {"config_file": "w.toml"})
+        for k, v in self.PADRAO_SUB.items():
+            self.assertEqual(agents[k], v)
+
+    def test_codex_so_com_subtabela_ganha_o_cabecalho_agents(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        _, bruto, _ = self._agentes('[agents.worker]\nconfig_file = "w.toml"\n')
+        agents = self._agents_de(bruto)
+        self.assertEqual(agents["worker"], {"config_file": "w.toml"})
+        self.assertEqual(agents["default_subagent_model"], "gpt-6.2-sol")
+
+    def test_codex_valor_da_maquina_fica(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        texto = '[agents]\ndefault_subagent_model = "gpt-6-luna"\n'
+        _, bruto, _ = self._agentes(texto)
+        agents = self._agents_de(bruto)
+        self.assertEqual(agents["default_subagent_model"], "gpt-6-luna")
+        self.assertEqual(agents["default_subagent_reasoning_effort"], "medium")
+        ambos = ('[agents]\ndefault_subagent_model = "a"\n'
+                 'default_subagent_reasoning_effort = "low"\n')
+        self.assertIsNone(instalar.codex_toml_agents(ambos, instalar.CODEX_SUBAGENTE))
+
+    def test_codex_sem_arquivo_cria_so_a_tabela(self):
+        pendente, bruto, _ = self._agentes(None)
+        self.assertTrue(pendente)
+        self.assertEqual(bruto, '[agents]\ndefault_subagent_model = "gpt-6.2-sol"\n'
+                                'default_subagent_reasoning_effort = "medium"\n')
+
+    def test_codex_cabecalho_no_fim_sem_quebra_de_linha(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        novo = instalar.codex_toml_agents('x = 1\n[agents]', instalar.CODEX_SUBAGENTE)
+        self.assertEqual(self._agents_de(novo), self.PADRAO_SUB)
+
+    def test_codex_modelo_fora_do_catalogo_grava_so_o_esforco(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        _, bruto, saida = self._agentes('x = 1\n', catalogo=["gpt-6-luna"])
+        self.assertEqual(self._agents_de(bruto), {"default_subagent_reasoning_effort": "medium"})
+        self.assertIn("fora do catalogo", saida)
+
+    def test_codex_agents_em_forma_que_nao_aceita_cabecalho_fica_intacto(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("sem tomllib, a deteccao e por regex")
+        for texto in ('agents.max_threads = 4\n', 'agents = { max_threads = 4 }\n'):
+            pendente, bruto, saida = self._agentes(texto)
+            self.assertFalse(pendente, texto)
+            self.assertEqual(bruto, texto)
+            self.assertIn("nao mescla", saida)
+            shutil.rmtree(instalar.CODEX)
+
+    def test_codex_toml_quebrado_nao_recebe_o_padrao(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("sem tomllib, a deteccao e por regex")
+        pendente, bruto, saida = self._agentes("[a\nb = ")
+        self.assertFalse(pendente)
+        self.assertEqual(bruto, "[a\nb = ")
+        self.assertIn("nao e TOML valido", saida)
+
+    def _sem_tomllib(self):
+        self.addCleanup(sys.modules.pop, "tomllib", None)
+        if "tomllib" in sys.modules:
+            self.addCleanup(sys.modules.__setitem__, "tomllib", sys.modules["tomllib"])
+        sys.modules["tomllib"] = None
+
+    def test_codex_sem_tomllib_recusa_o_que_nao_consegue_validar(self):
+        self._sem_tomllib()
+        for texto in ('agents.max_threads = 4\n', 'agents = { max_threads = 4 }\n',
+                      '[[agents]]\nx = 1\n', '["agents"]\nx = 1\n',
+                      'x = """\n[agents]\n"""\n'):
+            self.assertIsNone(instalar.codex_toml_agents(texto, instalar.CODEX_SUBAGENTE),
+                              repr(texto))
+
+    def test_codex_sem_tomllib_mescla_a_forma_simples(self):
+        casos = ('', 'x = 1\n', '[agents]  # meus\r\nmax_threads = 4\r\n',
+                 '\ufeff[agents]\nmax_threads = 4\n', '[agents.worker]\nconfig_file = "w"\n')
+        self._sem_tomllib()
+        novos = [instalar.codex_toml_agents(t, instalar.CODEX_SUBAGENTE) for t in casos]
+        del sys.modules["tomllib"]
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        for texto, novo in zip(casos, novos):
+            self.assertIsNotNone(novo, repr(texto))
+            self.assertEqual(novo.count("[agents]"), max(1, texto.count("[agents]")))
+            agents = self._agents_de(novo)
+            for k, v in self.PADRAO_SUB.items():
+                self.assertEqual(agents[k], v, repr(texto))
+
+    def test_codex_bom_com_agents_na_primeira_linha(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("conferencia pelo tomllib")
+        novo = instalar.codex_toml_agents('\ufeff[agents]\nmax_threads = 4\n',
+                                          instalar.CODEX_SUBAGENTE)
+        self.assertTrue(novo.startswith("\ufeff[agents]\n"))
+        self.assertEqual(novo.count("[agents]"), 1)
+        self.assertEqual(self._agents_de(novo)["max_threads"], 4)
+
+    def test_codex_modelo_ja_gravado_nao_avisa_do_catalogo(self):
+        _, _, saida = self._agentes('[agents]\ndefault_subagent_model = "meu"\n',
+                                    catalogo=["outro"])
+        self.assertNotIn("fora do catalogo", saida)
+
+    def test_codex_com_orquestrador_desligado_nao_recebe_o_padrao(self):
+        m = dict(SEM_COFRE, forcar=False, ferramentas={"codex"}, desligadas={"orquestrador"})
+        pendente, bruto, _ = self._agentes('x = 1\n', m=m)
+        self.assertFalse(pendente)
+        self.assertEqual(bruto, 'x = 1\n')
 
 
 SERVIDOR_FALSO = r"""

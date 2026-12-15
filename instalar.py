@@ -554,7 +554,7 @@ FONTES = {
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.3"
+KIT_PLUGIN_VERSAO = "1.0.4"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
 
@@ -1495,6 +1495,7 @@ def aplicar(m, args=None):
             os.makedirs(st)
         obsidian(m, True)
     codex = mcp_codex(m, True)
+    codex = agentes_codex(m, True) or codex
     instalar_mcp_claude(m, True)
     if os.path.isdir(BACKUP):
         print("  backup %s" % BACKUP)
@@ -2677,6 +2678,127 @@ def mcp_codex(m, aplicar):
     return True
 
 
+# Sem isso o subagente do Codex herda o modelo e o esforco do principal, o mais caro. O
+# pedido explicito no spawn vence o padrao: e por ele que a revisao da /demanda fica no
+# modelo forte (testado na 0.178, Windows, conferindo o turn_context da sessao).
+CODEX_SUBAGENTE = (("default_subagent_model", "gpt-6.2-sol"),
+                   ("default_subagent_reasoning_effort", "medium"))
+CODEX_AGENTS = re.compile(r'^[ \t]*\[[ \t]*agents[ \t]*\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)', re.M)
+
+
+def codex_agents_existentes(texto):
+    """Chaves de [agents] ja presentes. None se o arquivo nao e TOML valido."""
+    texto = texto.lstrip("\ufeff")
+    try:
+        import tomllib
+    except ImportError:
+        return {k for k, _ in CODEX_SUBAGENTE if re.search(r'^\s*(?:agents\s*\.\s*)?%s\s*=' % k,
+                                                           texto, re.M)}
+    try:
+        agents = tomllib.loads(texto).get("agents", {})
+    except tomllib.TOMLDecodeError:
+        return None
+    # agents que nao e tabela ([[agents]], agents = 5) e TOML valido: a mescla e que recusa
+    return set(agents) if isinstance(agents, dict) else set()
+
+
+def codex_agents_sem_risco(texto):
+    """Sem tomllib nao ha como validar o resultado: so mescla a forma simples, um [agents]
+    no maximo e nenhum agents definido de outro jeito nem string multilinha que esconda um
+    cabecalho falso."""
+    if '"""' in texto or "'''" in texto:
+        return False
+    if re.search(r'^\s*(?:agents\s*[.=]|\[\[\s*["\']?agents|\[\s*["\']agents)', texto, re.M):
+        return False
+    return len(CODEX_AGENTS.findall(texto)) <= 1
+
+
+def codex_modelos():
+    """Slugs do catalogo local do Codex, ou None se nao ha catalogo para conferir."""
+    try:
+        dados = json.loads(ler(os.path.join(CODEX, "models_cache.json")))
+        return {m["slug"] for m in dados["models"] if isinstance(m, dict) and "slug" in m}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def codex_toml_agents(texto, chaves):
+    """config.toml com as chaves que faltam em [agents], ou None se nada muda ou se a
+    mesclagem nao daria um TOML com elas. Valor que ja existe fica como esta."""
+    existentes = codex_agents_existentes(texto)
+    if existentes is None:
+        return None
+    faltam = [(k, v) for k, v in chaves if k not in existentes]
+    if not faltam:
+        return None
+    bom = "\ufeff" if texto.startswith("\ufeff") else ""
+    texto = texto[len(bom):]
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = None
+        if not codex_agents_sem_risco(texto):
+            return None
+    nl = "\r\n" if "\r\n" in texto else "\n"
+    linhas = "".join("%s = %s%s" % (k, json.dumps(v), nl) for k, v in faltam)
+    cabecalho = CODEX_AGENTS.search(texto)
+    if cabecalho:
+        fim = cabecalho.end()
+        if not texto[cabecalho.start():fim].endswith("\n"):
+            linhas = nl + linhas
+        novo = texto[:fim] + linhas + texto[fim:]
+    else:
+        if texto and not texto.endswith(nl):
+            texto += nl
+        novo = texto + (nl if texto else "") + "[agents]" + nl + linhas
+    if tomllib is None:
+        return bom + novo
+    # agents definido por chave pontuada ou tabela inline nao aceita um [agents] depois:
+    # o Codex recusaria o arquivo inteiro, entao o kit nao mexe
+    try:
+        agents = tomllib.loads(novo).get("agents", {})
+    except tomllib.TOMLDecodeError:
+        return None
+    ok = isinstance(agents, dict) and all(agents.get(k) == v for k, v in faltam)
+    return bom + novo if ok else None
+
+
+def agentes_codex(m, aplicar):
+    """Modelo e esforco padrao do subagente no config.toml do Codex. True = algo pendente."""
+    if not tem(m, "codex") or not os.path.isdir(CODEX) or desligada(m, "orquestrador"):
+        return False
+    cfg = os.path.join(CODEX, "config.toml")
+    texto = ""
+    if os.path.isfile(cfg):
+        with io.open(cfg, encoding="utf-8", newline="") as f:
+            texto = f.read()
+    if codex_agents_existentes(texto) is None:
+        aviso("~/.codex/config.toml nao e TOML valido; o padrao do subagente fica de fora")
+        return False
+    chaves = CODEX_SUBAGENTE
+    modelos = codex_modelos()
+    modelo = dict(chaves)["default_subagent_model"]
+    if ("default_subagent_model" not in codex_agents_existentes(texto)
+            and modelos is not None and modelo not in modelos):
+        aviso("modelo %s fora do catalogo do Codex; o subagente fica com o modelo do principal"
+              % modelo)
+        chaves = tuple(c for c in chaves if c[0] != "default_subagent_model")
+    novo = codex_toml_agents(texto, chaves)
+    if novo is None:
+        if any(k not in codex_agents_existentes(texto) for k, _ in chaves):
+            aviso("[agents] do ~/.codex/config.toml em forma que o kit nao mescla; "
+                  "o padrao do subagente fica de fora")
+        return False
+    faltam = [k for k, _ in chaves if k not in codex_agents_existentes(texto)]
+    print("  novo   %s no Codex (~/.codex/config.toml)" % ", ".join(faltam))
+    if aplicar:
+        if os.path.isfile(cfg):
+            backup(cfg, "codex/config.toml")
+        with io.open(cfg, "w", encoding="utf-8", newline="") as f:
+            f.write(novo)
+    return True
+
+
 # ------------------------------------------------------------------ teste dos MCP
 
 # o cliente mora nos hooks porque a curadoria instalada tambem o usa, sem o repositorio
@@ -2973,6 +3095,7 @@ def _principal(args):
     extras = instalar_markitdown(m, False) or extras
     extras = instalar_mcp_claude(m, False) or extras
     extras = mcp_codex(m, False) or extras
+    extras = agentes_codex(m, False) or extras
     if tem(m, "claude"):
         extras = instalar_superpowers(False) or extras
     if tem(m, "codex"):
