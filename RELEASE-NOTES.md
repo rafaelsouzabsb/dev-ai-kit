@@ -2,6 +2,10 @@
 
 O que muda em cada tag `v<versão>` do plugin (`/demanda`, `/resumo-sessao` e o agente `qa`). Para receber uma versão nova, rode `python instalar.py --aplicar` em cada máquina e reinicie as ferramentas.
 
+## 1.0.9 (2026-12-16)
+
+- `/demanda`: trocar o perfil numa checagem de acesso que já existe também é mudança de permissão, e portanto grande, mesmo que seja uma linha. Numa rodada de testes o modelo tinha classificado esse caso como bug de causa evidente, por não criar permissão nova.
+
 ## 1.0.8 (2026-12-16)
 
 - `/demanda` do plugin do Claude: diz que, no Cursor, que importa este plugin, o agente se chama só `qa`, e não `dev-ai-kit:qa` como no Claude Code.

@@ -87,7 +87,8 @@ comportamento observado, onde e quando aconteceu.
 - Conserto que muda schema, permissão ou dado existente segue o caminho grande de feature,
   mesmo com causa evidente.
 - Pedido para restringir ou liberar acesso é mudança de permissão, ainda que venha descrito
-  como defeito.
+  como defeito. Vale também para trocar o perfil numa checagem que já existe, mesmo que seja
+  uma linha: o que conta é quem passa a acessar, não se o mecanismo é novo.
 
 ### Anunciar e seguir
 
