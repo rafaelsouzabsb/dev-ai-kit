@@ -542,11 +542,13 @@ FONTES = {
                           "plugin/claude/skills/demanda/SKILL.md": "claude+plugin",
                           # Codex nao carrega agente de plugin: o qa dele segue solto, sem prefixo
                           "plugin/codex/skills/demanda/SKILL.md": "agentes",
-                          "plugin/copilot/skills/demanda/SKILL.md": "agentes+plugin"},
+                          "plugin/copilot/skills/demanda/SKILL.md": "agentes+plugin",
+                          "plugin/cursor/skills/demanda/SKILL.md": "agentes"},
     "fontes/qa.md": {"claude/agents/qa.md": "claude", "codex/agents/qa.toml": "codex",
                      "cursor/agents/qa.md": "cursor", "copilot/agents/qa.agent.md": "copilot",
                      "plugin/claude/agents/qa.md": "claude",
-                     "plugin/copilot/agents/qa.agent.md": "copilot"},
+                     "plugin/copilot/agents/qa.agent.md": "copilot",
+                     "plugin/cursor/agents/qa.md": "cursor"},
     "claude/skills/resumo-sessao/SKILL.md": {
         "plugin/claude/skills/resumo-sessao/SKILL.md": "claude"},
     "agentes/skills/demanda/agents/openai.yaml": {
@@ -554,7 +556,7 @@ FONTES = {
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.6"
+KIT_PLUGIN_VERSAO = "1.0.7"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
 KIT_PLUGIN_PALAVRAS = ["demanda", "triagem", "qa", "resumo-sessao", "skills", "workflow"]
@@ -600,6 +602,15 @@ def manifestos_do_plugin():
         # sem este, o Copilot le o .claude-plugin e recebe a variante do Claude
         ".github/plugin/plugin.json": dict(base, skills=["./plugin/copilot/skills/"],
                                            agents=["./plugin/copilot/agents/"]),
+        # so a demanda e o qa: o resumo-sessao e do Claude, e o segundo-cerebro do Cursor
+        # depende do cofre da maquina e segue solto
+        ".cursor-plugin/plugin.json": dict(base, displayName=KIT_PLUGIN,
+                                           description="Skill demanda e agente qa do dev-ai-kit:"
+                                                       " triagem por tamanho e QA de tela.",
+                                           keywords=["demanda", "triagem", "qa", "skills",
+                                                     "workflow"],
+                                           skills="./plugin/cursor/skills/",
+                                           agents="./plugin/cursor/agents/"),
     }
 
 
@@ -712,9 +723,11 @@ def substituidos_pelo_plugin(m):
     disco: perder a /demanda e pior que te-la duas vezes."""
     k = sys.modules[__name__]
     no = {f: tem(m, f) and bool(plugin_kit.confirmado(k, f)) for f in ("claude", "codex", "copilot")}
-    # o Cursor importa os plugins do Claude, como no tirar_superpowers_cursor
-    no["cursor"] = tem(m, "cursor") and no["claude"]
-    prefixos = []
+    # o Cursor importa os plugins do Claude, como no tirar_superpowers_cursor; sem o Claude,
+    # vale o clone nativo, que traz o qa so leitura do Cursor
+    nativo = tem(m, "cursor") and not no["claude"] and bool(plugin_kit.confirmado(k, "cursor"))
+    no["cursor"] = tem(m, "cursor") and (no["claude"] or nativo)
+    prefixos = ["cursor/agents/qa.md"] if nativo else []
     if no["claude"]:
         prefixos += ["claude/skills/demanda/", "claude/skills/resumo-sessao/", "claude/agents/qa.md"]
     # ~/.agents/skills e de tres ferramentas, e a skill pessoal esconde a do plugin no Copilot:
@@ -1625,8 +1638,8 @@ def status(m):
         versao_plugin(superpowers_cursor_pasta()) or "-",
         versao_plugin(superpowers_copilot_pasta()) or "-", SUPERPOWERS_REF))
     k = sys.modules[__name__]
-    print("  Plugin kit    : Claude %s, Codex %s, Copilot %s (fixado %s)" % tuple(
-        [plugin_kit.confirmado(k, f) or "-" for f in ("claude", "codex", "copilot")]
+    print("  Plugin kit    : Claude %s, Codex %s, Copilot %s, Cursor %s (fixado %s)" % tuple(
+        [plugin_kit.confirmado(k, f) or "-" for f in ("claude", "codex", "copilot", "cursor")]
         + [KIT_PLUGIN_REF]))
     print("  arquivos      : %d com assinatura" % len(est.get("instalados", {})))
     print("  desligadas    : %s" % (", ".join(sorted(m.get("desligadas") or ())) or "nenhuma"))
@@ -1903,7 +1916,7 @@ def autor_publico():
 
 
 CAMINHOS_DO_PLUGIN = ["plugin", ".claude-plugin", ".codex-plugin", ".agents/plugins",
-                      ".github/plugin"]
+                      ".github/plugin", ".cursor-plugin"]
 
 
 def conteudo_do_plugin(git, ref=None):

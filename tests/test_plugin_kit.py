@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -343,6 +344,142 @@ class Doctor(Base):
         item = [i for i in self.doctor.plugin(K, self.m) if i.nome == "copia solta"][0]
         self.assertIn("ainda nao tirada", item.detalhe)
         self.assertIn("--aplicar", item.correcao)
+
+
+@unittest.skipUnless(shutil.which("git"), "sem git")
+class Cursor(Base):
+    """Clone nativo em ~/.cursor/plugins/local, so sem o plugin do Claude."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(instalar, "CURSOR", os.path.join(self.tmp, ".cursor"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.m = {"ferramentas": {"cursor"}, "plugin_origem": dict(GITHUB), "desligadas": set()}
+        self.pasta = plugin_kit.pasta_cursor(K)
+
+    def clone(self, versao, url):
+        """Um clone falso: so o .git com o origin e o manifesto do Cursor."""
+        os.makedirs(self.pasta)
+        subprocess.run(["git", "init", "-q", self.pasta], check=True)
+        subprocess.run(["git", "-C", self.pasta, "remote", "add", "origin", url], check=True)
+        self.gravar_json(os.path.join(self.pasta, ".cursor-plugin", "plugin.json"),
+                         {"version": versao})
+
+    def test_sem_claude_clona_a_tag_do_github(self):
+        pendente, saida = self.calado(plugin_kit.instalar, K, self.m, False)
+        self.assertTrue(pendente)
+        self.assertIn("Cursor", saida)
+        self.assertEqual(self.comandos, [])
+        self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertEqual(self.comandos, [[
+            "git", "clone", "-q", "--depth", "1", "--branch", instalar.KIT_PLUGIN_REF,
+            "https://github.com/dono/dev-ai-kit.git", self.pasta]])
+
+    def test_na_tag_nao_faz_nada(self):
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        self.assertFalse(self.calado(plugin_kit.instalar, K, self.m, True)[0])
+        self.assertEqual(self.comandos, [])
+
+    def test_versao_velha_busca_a_tag_no_mesmo_clone(self):
+        self.clone("0.0.1", "https://github.com/dono/dev-ai-kit.git")
+        self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertEqual([c[3:] for c in self.comandos], [
+            ["remote", "set-url", "origin", "https://github.com/dono/dev-ai-kit.git"],
+            ["fetch", "-q", "--force", "--depth", "1", "origin", "tag", instalar.KIT_PLUGIN_REF],
+            ["checkout", "-q", instalar.KIT_PLUGIN_REF]])
+
+    def test_clone_local_vem_do_head_sem_depth(self):
+        self.m["plugin_origem"] = {"tipo": "local", "caminho": "D:/clone"}
+        with mock.patch.object(plugin_kit, "nao_commitado", lambda k: False):
+            self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertEqual(self.comandos, [["git", "clone", "-q", "D:/clone", self.pasta]])
+
+    def test_com_o_plugin_do_claude_o_clone_sai_para_o_backup(self):
+        self.m["ferramentas"] = {"cursor", "claude"}
+        self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        with mock.patch.object(plugin_kit, "instalar_claude", lambda k, m, a: False):
+            self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertFalse(os.path.isdir(self.pasta))
+        self.assertTrue(os.path.isdir(os.path.join(instalar.BACKUP, "cursor-dev-ai-kit", ".git")))
+        self.assertEqual(self.comandos, [])
+
+    def test_pasta_que_nao_e_clone_fica(self):
+        os.makedirs(self.pasta)
+        _, saida = self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertIn("nao e um clone", saida)
+        self.assertEqual(self.comandos, [])
+
+    def test_desligar_guarda_o_clone_sem_devolver_as_copias_e_religar_traz_de_volta(self):
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        self.m["desligadas"] = {plugin_kit.PECA}
+        self.assertFalse(self.calado(plugin_kit.instalar, K, self.m, True)[0])
+        self.assertTrue(self.calado(plugin_kit.ajustar, K, self.m, False)[0])
+        self.assertTrue(os.path.isdir(self.pasta))
+        self.calado(plugin_kit.ajustar, K, self.m, True)
+        self.assertFalse(os.path.isdir(self.pasta))
+        guardado = plugin_kit.pasta_cursor_desligada(K)
+        self.assertTrue(os.path.isdir(os.path.join(guardado, ".git")))
+        self.assertNotIn("plugins", os.path.relpath(guardado, instalar.CURSOR))
+        # desligado continua confirmado: as copias soltas nao voltam
+        self.assertIn("cursor/agents/qa.md", instalar.substituidos_pelo_plugin(self.m))
+        self.m["desligadas"] = set()
+        self.calado(plugin_kit.ajustar, K, self.m, True, religar=True)
+        self.assertTrue(os.path.isdir(os.path.join(self.pasta, ".git")))
+        self.assertFalse(os.path.isdir(guardado))
+
+    def test_mover_que_falha_avisa_sem_derrubar(self):
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        def falha(*a, **kw):
+            raise PermissionError("arquivo em uso")
+        with mock.patch.object(shutil, "move", falha):
+            pendente, saida = self.calado(plugin_kit.tirar_cursor, K, True, "teste")
+        self.assertTrue(pendente)
+        self.assertIn("feche o Cursor", saida)
+        self.assertTrue(os.path.isdir(self.pasta))
+
+    def test_clone_sem_o_manifesto_do_cursor_nao_confirma(self):
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        os.remove(os.path.join(self.pasta, ".cursor-plugin", "plugin.json"))
+        self.gravar_json(os.path.join(self.pasta, ".claude-plugin", "plugin.json"),
+                         {"version": instalar.KIT_PLUGIN_VERSAO})
+        self.assertIsNone(plugin_kit.confirmado(K, "cursor"))
+        self.assertEqual(instalar.substituidos_pelo_plugin(self.m), ())
+
+    def test_insteadof_do_ssh_nao_tira_o_clone_de_dia(self):
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        subprocess.run(["git", "-C", self.pasta, "config", "url.git@github.com:.insteadOf",
+                        "https://github.com/"], check=True)
+        self.assertTrue(plugin_kit.em_dia(self.m["plugin_origem"], K, "cursor"))
+
+    def test_previa_com_claude_nao_anuncia_clone_no_cursor(self):
+        self.m["ferramentas"] = {"cursor", "claude"}
+        pendente, saida = self.calado(plugin_kit.instalar_cursor, K, self.m, False)
+        self.assertFalse(pendente)
+        self.assertEqual(saida, "")
+
+    def test_nativo_substitui_o_qa_e_a_demanda_soltos(self):
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        self.assertEqual(set(instalar.substituidos_pelo_plugin(self.m)),
+                         {"cursor/agents/qa.md", "agentes/skills/demanda/"})
+
+    def test_sem_nativo_nem_claude_as_copias_ficam(self):
+        self.assertEqual(instalar.substituidos_pelo_plugin(self.m), ())
+
+    def test_doctor(self):
+        import doctor
+        patcher = mock.patch.object(instalar, "ESTADO", os.path.join(self.tmp, "estado.json"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        niveis = lambda: [(i.nome, i.nivel) for i in doctor.plugin(K, self.m)]
+        self.assertEqual(niveis(), [("cursor", "FALHA")])
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        self.assertEqual(niveis(), [("cursor", "OK")])
+        # com o plugin no Claude, o clone que sobrou e duplicata
+        self.m["ferramentas"] = {"cursor", "claude"}
+        self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
+        self.assertIn(("cursor", "AVISO"), niveis())
 
 
 if __name__ == "__main__":

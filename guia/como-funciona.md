@@ -17,7 +17,7 @@ Referência de cada peça, para quando precisar mexer ou investigar.
 | `cursor/skills/` | `~/.cursor/skills/` (a skill `segundo-cerebro`, só com o cofre) |
 | `copilot/agents/` | `~/.copilot/agents/` (o agente `qa` do Copilot) |
 | `fontes/` | não é instalada: gera o `/demanda` e o `qa` de `claude/`, `agentes/`, `codex/`, `cursor/`, `copilot/` e `plugin/` |
-| `plugin/`, `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/`, `.github/plugin/` | não são copiados: são o plugin `dev-ai-kit`, que cada ferramenta instala do repositório público (ver [Plugin dev-ai-kit](#plugin-dev-ai-kit)) |
+| `plugin/`, `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.agents/plugins/`, `.github/plugin/` | não são copiados: são o plugin `dev-ai-kit`, que cada ferramenta instala do repositório público (ver [Plugin dev-ai-kit](#plugin-dev-ai-kit)) |
 | `instalar-copilot.ps1` | instalador só do Copilot, sem Python (ver [Máquina sem Python](copilot-sem-python.md)) |
 
 Os `.md` levam marcadores trocados na instalação: `{{COFRE}}`, `{{COFRE_WIN}}`, `{{REGRAS}}`, `{{REGRAS_WIN}}`, `{{CLIENTES}}` e `{{CLIENTES_CURTO}}`.
@@ -93,9 +93,9 @@ O `/demanda`, o `/resumo-sessao` e o agente `qa` entram como plugin, no molde do
 | Claude | `claude plugin marketplace add <dono>/dev-ai-kit#<tag>` e `claude plugin install`, mais `extraKnownMarketplaces` e `enabledPlugins` no `settings.json` | `/dev-ai-kit:demanda`, `/dev-ai-kit:resumo-sessao`, agente `dev-ai-kit:qa` |
 | Codex | `codex plugin marketplace add <dono>/dev-ai-kit --ref <tag>` e `codex plugin add` | `dev-ai-kit:demanda`. O plugin do Codex não carrega agente: o `qa` continua cópia solta em `~/.codex/agents/` |
 | Copilot | `copilot plugin marketplace add <dono>/dev-ai-kit#<tag>` e `copilot plugin install`; lê o `.github/plugin/plugin.json`, que aponta para a variante neutra | `/demanda` (sem prefixo) e agente `dev-ai-kit:qa` |
-| Cursor | não instala nada: importa os plugins do Claude, como o Superpowers. Sem o Claude, ficam as cópias soltas | os do Claude |
+| Cursor | com o plugin no Claude, não instala nada: importa os plugins do Claude, como o Superpowers. Sem ele, clona o repositório público na tag em `~/.cursor/plugins/local/dev-ai-kit` (o Cursor só instala plugin de marketplace pela tela), e o clone lê o `.cursor-plugin/plugin.json`. Se o Claude passar a ter o plugin, o clone vai para o backup | os do Claude, ou `demanda` e o agente `qa` só leitura do clone nativo |
 
-Cada manifesto aponta para a sua variante em `plugin/` (`claude`, `codex`, `copilot`), gerada de `fontes/`. Os manifestos levam autor, licença e palavras-chave, e o do Codex também o bloco `interface`, que é o que o navegador de plugins do app mostra. Nenhum leva `homepage` nem `repository`: a URL traz o login do dono, e o empacotamento recusa dado pessoal. O que muda em cada versão fica no [RELEASE-NOTES.md](../RELEASE-NOTES.md). Nas variantes do Claude e do Copilot, o `/demanda` chama o agente por `dev-ai-kit:qa`; na do Codex, por `qa`.
+Cada manifesto aponta para a sua variante em `plugin/` (`claude`, `codex`, `copilot`, `cursor`), gerada de `fontes/`. Os manifestos levam autor, licença e palavras-chave, e o do Codex também o bloco `interface`, que é o que o navegador de plugins do app mostra. Nenhum leva `homepage` nem `repository`: a URL traz o login do dono, e o empacotamento recusa dado pessoal. O que muda em cada versão fica no [RELEASE-NOTES.md](../RELEASE-NOTES.md). Nas variantes do Claude e do Copilot, o `/demanda` chama o agente por `dev-ai-kit:qa`; na do Codex, por `qa`.
 
 **Cópias soltas.** Saem com backup só quando o plugin daquela ferramenta está confirmado no disco (versão lida da instalação); antes disso ficam, porque perder a `/demanda` é pior que tê-la duas vezes. O `~/.agents/skills/demanda` é lido por Codex, Copilot e Cursor, e no Copilot a skill pessoal esconde a do plugin com o mesmo nome: ele sai quando todas as presentes têm o plugin. Cópia editada na máquina fica, e o `--doctor` avisa que ela convive com o plugin.
 

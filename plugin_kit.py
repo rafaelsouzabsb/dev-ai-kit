@@ -99,9 +99,49 @@ def estado_copilot(k):
     return versao, fonte
 
 
+def pasta_cursor(k):
+    return os.path.join(k.CURSOR, "plugins", "local", "dev-ai-kit")
+
+
+def pasta_cursor_desligada(k):
+    """Onde o clone espera com a peca desligada: fora de plugins/, que o Cursor varre. O Cursor
+    nao tem chave de desligar plugin local, e apagar o clone faria as copias soltas voltarem."""
+    return os.path.join(k.CURSOR, "dev-ai-kit-desligado")
+
+
+def estado_cursor(k, pasta=None):
+    """(versao do clone nativo, url gravada do origin dele) no Cursor, ou (None, None). Vale
+    so o manifesto do Cursor: clone de um commit sem ele nao e plugin do Cursor."""
+    pasta = pasta or pasta_cursor(k)
+    manifesto = os.path.join(pasta, ".cursor-plugin", "plugin.json")
+    if not os.path.isdir(os.path.join(pasta, ".git")) or not os.path.isfile(manifesto):
+        return None, None
+    try:
+        # o config cru, e nao o get-url, que expande o insteadOf (https vira git@ no SSH)
+        url = subprocess.check_output(["git", "-C", pasta, "config", "--get", "remote.origin.url"],
+                                      timeout=60, env=k.AMBIENTE_SUB).decode("utf-8").strip()
+    except Exception:
+        url = None
+    return _json(k, manifesto).get("version"), url
+
+
+def url_cursor(o):
+    return o["caminho"] if o["tipo"] == "local" else "https://github.com/%s.git" % o["repo"]
+
+
+def cursor_importa_do_claude(k, m):
+    """O Cursor importa os plugins do Claude, como o Superpowers: com o dev-ai-kit no Claude,
+    o clone nativo duplicaria a /demanda e o qa."""
+    return k.tem(m, "claude") and bool(estado_claude(k)[0])
+
+
 def em_dia(o, k, ferramenta):
     """O plugin desta ferramenta esta na origem pedida. Com --plugin-local, so o do Copilot,
     que le o clone ao vivo; os outros copiam, e a versao nao muda entre um teste e outro."""
+    if ferramenta == "cursor":
+        versao, url = estado_cursor(k)
+        return (o["tipo"] != "local" and versao == k.KIT_PLUGIN_VERSAO
+                and mesmo_caminho(url, url_cursor(o)))
     if o["tipo"] == "local":
         if ferramenta != "copilot":
             return False
@@ -138,6 +178,9 @@ def confirmado(k, ferramenta):
         return manifesto.get("version") or k.KIT_PLUGIN_VERSAO
     if ferramenta == "copilot":
         return estado_copilot(k)[0]
+    if ferramenta == "cursor":
+        # desligado conta: o plugin continua na maquina, como nas outras ferramentas
+        return estado_cursor(k)[0] or estado_cursor(k, pasta_cursor_desligada(k))[0]
     return None
 
 
@@ -254,9 +297,87 @@ def instalar_copilot(k, m, aplicar):
     return False
 
 
+def mover_cursor(k, origem, destino, aplicar, aviso_previo, feito):
+    """Move o clone do Cursor; falha (Cursor aberto segurando arquivo) vira aviso, nao derruba
+    o --aplicar. True = algo pendente."""
+    if not os.path.isdir(os.path.join(origem, ".git")):
+        return False
+    if not aplicar:
+        print("  %s" % aviso_previo)
+        return True
+    if os.path.exists(destino):
+        k.aviso("%s ja existe; o clone do Cursor ficou em %s" % (destino, origem))
+        return True
+    try:
+        if not os.path.isdir(os.path.dirname(destino)):
+            os.makedirs(os.path.dirname(destino))
+        shutil.move(origem, destino)
+    except OSError as e:
+        k.aviso("nao deu para mover %s (feche o Cursor e rode de novo): %s" % (origem, e))
+        return True
+    print("  %s" % feito)
+    return False
+
+
+def tirar_cursor(k, aplicar, motivo):
+    """O clone nativo do Cursor vai para o backup. True = algo pendente."""
+    return mover_cursor(k, pasta_cursor(k), os.path.join(k.BACKUP, "cursor-dev-ai-kit"), aplicar,
+                        "sai    plugin dev-ai-kit nativo do Cursor (%s)" % motivo,
+                        "saiu   plugin dev-ai-kit nativo do Cursor (%s)" % motivo)
+
+
+def instalar_cursor(k, m, aplicar):
+    """Clone do repositorio publico na tag, como plugin local do Cursor, que so instala
+    plugin de marketplace pela tela: pasta em plugins/local com o .cursor-plugin/plugin.json.
+    So sem o plugin do Claude, que o Cursor ja importa."""
+    o = m.get("plugin_origem")
+    if not o or k.desligada(m, PECA):
+        return False
+    # na previa o Claude ainda nao instalou; no --aplicar ele instala antes, e o Cursor importa
+    if cursor_importa_do_claude(k, m) or (not aplicar and k.tem(m, "claude")):
+        return tirar_cursor(k, aplicar, "o Cursor importa o do Claude")
+    if em_dia(o, k, "cursor"):
+        return False
+    pasta = pasta_cursor(k)
+    if os.path.isdir(pasta) and not os.path.isdir(os.path.join(pasta, ".git")):
+        k.aviso("%s existe e nao e um clone; plugin dev-ai-kit do Cursor nao mexido" % pasta)
+        return False
+    if not aplicar:
+        _anunciar(o, "Cursor", estado_cursor(k)[0])
+        return True
+    if o["tipo"] == "local" and nao_commitado(k):
+        k.aviso("o Cursor le o clone pelo git: commite plugin/ e os manifestos para ele ver"
+                " a mudanca")
+    url = url_cursor(o)
+    # da pasta local vale o HEAD do clone; do GitHub, a tag
+    ref = "HEAD" if o["tipo"] == "local" else o["ref"]
+    if os.path.isdir(pasta):
+        # --force: o clone feito do --plugin-local traz as tags do clone de desenvolvimento,
+        # e uma delas pode apontar para outro commit que a do GitHub
+        busca = ["fetch", "-q", "--force", "--depth", "1", "origin"] + (
+            [ref] if o["tipo"] == "local" else ["tag", ref])
+        ok = (k.run(["git", "-C", pasta, "remote", "set-url", "origin", url], "git remote do"
+                    " plugin do Cursor")
+              and k.run(["git", "-C", pasta] + busca, "git fetch do plugin do Cursor")
+              and k.run(["git", "-C", pasta, "checkout", "-q",
+                         "FETCH_HEAD" if o["tipo"] == "local" else ref],
+                        "git checkout do plugin do Cursor"))
+    else:
+        if not os.path.isdir(os.path.dirname(pasta)):
+            os.makedirs(os.path.dirname(pasta))
+        # clone de pasta local ignora --depth e avisa: so o do GitHub e raso
+        ok = k.run(["git", "clone", "-q"]
+                   + ([] if o["tipo"] == "local" else ["--depth", "1", "--branch", ref])
+                   + [url, pasta],
+                   "git clone do plugin do Cursor")
+    if ok:
+        print("  ok     plugin dev-ai-kit no Cursor: %s (recarregue a janela do Cursor)"
+              % estado_cursor(k)[0])
+    return False
+
+
 def instalar(k, m, aplicar):
-    """Leva o plugin de cada ferramenta presente a origem pedida. True = algo pendente.
-    O Cursor fica de fora: a importacao do plugin do Claude por ele nao foi verificada."""
+    """Leva o plugin de cada ferramenta presente a origem pedida. True = algo pendente."""
     pendente = False
     if k.tem(m, "claude"):
         pendente = instalar_claude(k, m, aplicar) or pendente
@@ -264,18 +385,30 @@ def instalar(k, m, aplicar):
         pendente = instalar_codex(k, m, aplicar) or pendente
     if k.tem(m, "copilot"):
         pendente = instalar_copilot(k, m, aplicar) or pendente
+    if k.tem(m, "cursor"):
+        pendente = instalar_cursor(k, m, aplicar) or pendente
     return pendente
 
 
 # ------------------------------------------------------------------ ligar e desligar
 
 def ajustar(k, m, aplicar, religar=False):
-    """Leva o plugin do Codex e do Copilot ao estado da peca; o do Claude vai pelo
+    """Leva o plugin do Codex, do Copilot e do Cursor ao estado da peca; o do Claude vai pelo
     settings_mesclado. Ligado, so mexe com religar, como o ajustar_superpowers."""
     ligado = not k.desligada(m, PECA)
     if ligado and not religar:
         return False
     pendente = False
+    if k.tem(m, "cursor"):
+        if ligado:
+            pendente = mover_cursor(k, pasta_cursor_desligada(k), pasta_cursor(k), aplicar,
+                                    "liga   plugin dev-ai-kit nativo do Cursor",
+                                    "ligado plugin dev-ai-kit nativo do Cursor")
+        else:
+            pendente = mover_cursor(k, pasta_cursor(k), pasta_cursor_desligada(k), aplicar,
+                                    "deslig plugin dev-ai-kit nativo do Cursor",
+                                    "deslig plugin dev-ai-kit nativo do Cursor (clone guardado"
+                                    " fora de plugins/)")
     cfg = os.path.join(k.CODEX, "config.toml")
     if k.tem(m, "codex") and os.path.isfile(cfg):
         with open(cfg, encoding="utf-8", newline="") as f:

@@ -2,6 +2,12 @@
 
 O que muda em cada tag `v<versão>` do plugin (`/demanda`, `/resumo-sessao` e o agente `qa`). Para receber uma versão nova, rode `python instalar.py --aplicar` em cada máquina e reinicie as ferramentas.
 
+## 1.0.7 (2026-12-16)
+
+- Plugin nativo do Cursor (`.cursor-plugin/plugin.json`), com a skill `demanda` e o agente `qa` só leitura do Cursor. O kit clona o repositório público na tag em `~/.cursor/plugins/local/dev-ai-kit` só quando o Claude não tem o plugin. Com o plugin no Claude, o Cursor continua importando o dele, e o clone nativo sai, para a `demanda` e o `qa` não aparecerem duas vezes.
+- Com o plugin nativo, o `qa` solto de `~/.cursor/agents/` sai, e a `demanda` solta de `~/.agents/skills/` também, quando o Codex e o Copilot presentes já têm o plugin.
+- Nenhuma mudança no texto das skills nem do agente.
+
 ## 1.0.6 (2026-12-15)
 
 - Os manifestos passam a trazer autor, licença e palavras-chave. No Codex, o plugin ganha nome, descrição curta e longa, categoria e prompts de exemplo no navegador de plugins do app.

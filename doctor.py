@@ -451,10 +451,19 @@ def plugin(k, m):
             itens.append(_falha("plugin", f, "%s, esperado %s" % (versao or "nao instalado",
                                                                   pk.descrever(o)), corrigir))
     if k.tem(m, "cursor"):
-        if k.tem(m, "claude") and pk.confirmado(k, "claude"):
-            itens.append(_ok("plugin", "cursor", "importa o do Claude"))
+        if pk.cursor_importa_do_claude(k, m):
+            if pk.estado_cursor(k)[0]:
+                itens.append(_aviso("plugin", "cursor", "importa o do Claude e ainda tem o clone"
+                                    " nativo: /demanda e qa em dobro", corrigir))
+            else:
+                itens.append(_ok("plugin", "cursor", "importa o do Claude"))
         else:
-            itens.append(_ok("plugin", "cursor", "copias soltas (sem o plugin do Claude)"))
+            versao = pk.confirmado(k, "cursor")
+            if versao if o["tipo"] == "local" else pk.em_dia(o, k, "cursor"):
+                itens.append(_ok("plugin", "cursor", "%s nativo (%s)" % (versao, pk.descrever(o))))
+            else:
+                itens.append(_falha("plugin", "cursor", "%s, esperado %s" % (
+                    versao or "nao instalado", pk.descrever(o)), corrigir))
     substituidos = k.substituidos_pelo_plugin(m)
     instalados = k.ler_estado().get("instalados", {})
     editadas, pendentes = [], []
