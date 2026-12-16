@@ -556,7 +556,7 @@ FONTES = {
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.7"
+KIT_PLUGIN_VERSAO = "1.0.8"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
 KIT_PLUGIN_PALAVRAS = ["demanda", "triagem", "qa", "resumo-sessao", "skills", "workflow"]
@@ -636,11 +636,20 @@ def para_ferramenta(texto, ferramenta):
     return "\n".join(saida)
 
 
+SECAO_QA = "## 6. Validação com QA\n\n"
+# O Cursor importa o plugin do Claude, mas la os agentes de plugin nao levam prefixo
+# (conferido na tela Customize do Cursor em 2026-12-16)
+NOTA_QA_CURSOR = ("- Nome do agente: `%s:qa` no Claude Code; no Cursor, que importa este plugin,"
+                  " só `qa`.\n" % KIT_PLUGIN)
+
+
 def variante(texto, alvo):
     ferramenta, _, plugin = alvo.partition("+")
     saida = para_ferramenta(texto, ferramenta)
     if plugin:
         saida = saida.replace("`qa`", "`%s:qa`" % KIT_PLUGIN)
+    if alvo == "claude+plugin" and SECAO_QA in saida:
+        saida = saida.replace(SECAO_QA, SECAO_QA + NOTA_QA_CURSOR, 1)
     return saida
 
 

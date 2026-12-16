@@ -474,6 +474,17 @@ class PluginDoKit(unittest.TestCase):
         self.assertNotIn("qa", re.findall(r"[a-z-]+", texto))
         self.assertNotIn("resumo-sessao", texto)
 
+    def test_nome_do_qa_no_cursor_so_na_variante_do_plugin_do_claude(self):
+        """O Cursor importa o plugin do Claude e la o agente e so `qa`."""
+        nota = instalar.NOTA_QA_CURSOR.strip()
+        def demanda(rel):
+            return instalar.ler(os.path.join(instalar.REPO, rel, "skills", "demanda", "SKILL.md"))
+        texto = demanda("plugin/claude")
+        self.assertEqual(texto.count(nota), 1)
+        self.assertLess(texto.index(instalar.SECAO_QA), texto.index(nota))
+        for rel in ("claude", "agentes", "plugin/codex", "plugin/copilot", "plugin/cursor"):
+            self.assertNotIn("Nome do agente", demanda(rel), rel)
+
     def test_notas_de_versao_comecam_pela_versao_atual(self):
         """Sem a entrada da versao nova, o --publicar (que roda esta suite) recusa: quem
         recebe a tag nao teria onde ver o que mudou."""

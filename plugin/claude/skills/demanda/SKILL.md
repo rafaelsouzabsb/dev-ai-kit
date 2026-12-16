@@ -135,6 +135,7 @@ mais os fluxos vizinhos.
 
 ## 6. Validação com QA
 
+- Nome do agente: `dev-ai-kit:qa` no Claude Code; no Cursor, que importa este plugin, só `qa`.
 - Quando: feature média ou grande e bug, com tela afetada. Pequena não convoca.
 - Antes: build e testes passando e o app rodando local. Quem sobe o app é você; o `dev-ai-kit:qa`
   não sobe servidor.

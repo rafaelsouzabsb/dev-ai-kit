@@ -1,6 +1,6 @@
 {
   "name": "dev-ai-kit",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Skill demanda do dev-ai-kit: classifica a task por tamanho antes de implementar.",
   "author": {
     "name": "dev-ai-kit"
