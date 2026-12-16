@@ -30,7 +30,7 @@ USO
   python instalar.py --aplicar --plugin-local   instala o plugin do próprio clone, sem tag,
                   para provar uma mudança antes do --publicar
   python instalar.py --remover    desfaz a instalação (pergunta antes; o cofre fica)
-  python instalar.py --gerar      regenera /demanda e qa a partir de fontes/
+  python instalar.py --gerar      regenera /demanda, /resumo-sessao e qa a partir de fontes/
   python instalar.py --empacotar  zip para compartilhar, sem histórico nem dados pessoais
   python instalar.py --publicar   leva o mesmo pacote para o repositório público (pergunta antes)
   python instalar.py --publicar-web  leva web/ para o gist público da instalação por um comando
@@ -549,14 +549,15 @@ FONTES = {
                      "plugin/claude/agents/qa.md": "claude",
                      "plugin/copilot/agents/qa.agent.md": "copilot",
                      "plugin/cursor/agents/qa.md": "cursor"},
-    "claude/skills/resumo-sessao/SKILL.md": {
-        "plugin/claude/skills/resumo-sessao/SKILL.md": "claude"},
+    "fontes/resumo-sessao.md": {"claude/skills/resumo-sessao/SKILL.md": "claude",
+                                "plugin/claude/skills/resumo-sessao/SKILL.md": "claude",
+                                "plugin/cursor/skills/resumo-sessao/SKILL.md": "cursor"},
     "agentes/skills/demanda/agents/openai.yaml": {
         "plugin/codex/skills/demanda/agents/openai.yaml": "agentes"},
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.9"
+KIT_PLUGIN_VERSAO = "1.0.10"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
 KIT_PLUGIN_PALAVRAS = ["demanda", "triagem", "qa", "resumo-sessao", "skills", "workflow"]
@@ -602,13 +603,10 @@ def manifestos_do_plugin():
         # sem este, o Copilot le o .claude-plugin e recebe a variante do Claude
         ".github/plugin/plugin.json": dict(base, skills=["./plugin/copilot/skills/"],
                                            agents=["./plugin/copilot/agents/"]),
-        # so a demanda e o qa: o resumo-sessao e do Claude, e o segundo-cerebro do Cursor
-        # depende do cofre da maquina e segue solto
+        # o segundo-cerebro do Cursor depende do cofre da maquina e segue solto
         ".cursor-plugin/plugin.json": dict(base, displayName=KIT_PLUGIN,
-                                           description="Skill demanda e agente qa do dev-ai-kit:"
-                                                       " triagem por tamanho e QA de tela.",
-                                           keywords=["demanda", "triagem", "qa", "skills",
-                                                     "workflow"],
+                                           description="Skills e agente do dev-ai-kit:"
+                                                       " /demanda, /resumo-sessao e o agente qa.",
                                            skills="./plugin/cursor/skills/",
                                            agents="./plugin/cursor/agents/"),
     }
@@ -733,7 +731,7 @@ def substituidos_pelo_plugin(m):
     k = sys.modules[__name__]
     no = {f: tem(m, f) and bool(plugin_kit.confirmado(k, f)) for f in ("claude", "codex", "copilot")}
     # o Cursor importa os plugins do Claude, como no tirar_superpowers_cursor; sem o Claude,
-    # vale o clone nativo, que traz o qa so leitura do Cursor
+    # vale o clone nativo, que traz a variante do Cursor
     nativo = tem(m, "cursor") and not no["claude"] and bool(plugin_kit.confirmado(k, "cursor"))
     no["cursor"] = tem(m, "cursor") and (no["claude"] or nativo)
     prefixos = ["cursor/agents/qa.md"] if nativo else []

@@ -2,6 +2,12 @@
 
 O que muda em cada tag `v<versão>` do plugin (`/demanda`, `/resumo-sessao` e o agente `qa`). Para receber uma versão nova, rode `python instalar.py --aplicar` em cada máquina e reinicie as ferramentas.
 
+## 1.0.10 (2026-12-16)
+
+- Cursor: a variante do Cursor ganha a `/resumo-sessao`. Ela grava o resumo em `~/.cursor/resumos/` e diz como trazê-lo de volta colando o caminho no chat, porque o Cursor não tem hook que o devolva ao contexto. A partir do Cursor 3.35, que lê o `.cursor-plugin` do plugin importado do Claude, ela tinha sumido do Cursor.
+- Cursor: o `qa` perde o `readonly: true`. Em agente de plugin o campo é ignorado, e no agente solto o modo só leitura do Cursor bloqueia também o terminal, o que impede o `qa` de rodar a regressão.
+- A `/resumo-sessao` passa a ter fonte única em `fontes/resumo-sessao.md`; a versão do Claude não muda.
+
 ## 1.0.9 (2026-12-16)
 
 - `/demanda`: trocar o perfil numa checagem de acesso que já existe também é mudança de permissão, e portanto grande, mesmo que seja uma linha. Numa rodada de testes o modelo tinha classificado esse caso como bug de causa evidente, por não criar permissão nova.

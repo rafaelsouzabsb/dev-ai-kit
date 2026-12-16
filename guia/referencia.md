@@ -6,7 +6,7 @@ Configuração, clientes, peças, extras, doctor, status e publicação. A insta
 
 O repositório é a fonte: **edite aqui**, commite e rode `--aplicar`.
 
-**O `/demanda` e o `qa` têm uma fonte só**, em `fontes/`. Os trechos que valem só para uma ferramenta ficam entre `<!-- claude -->` e `<!-- /claude -->`, ou entre `<!-- codex -->` e `<!-- /codex -->`. Depois de editar a fonte, refaça os arquivos gerados (as cópias soltas em `claude/`, `agentes/`, `codex/`, `cursor/` e `copilot/`, a árvore `plugin/` e os manifestos do plugin) e commite tudo. Se a fonte e os gerados estiverem fora de sincronia, o instalador e os testes recusam rodar.
+**O `/demanda`, o `/resumo-sessao` e o `qa` têm uma fonte só**, em `fontes/`. Os trechos que valem só para uma ferramenta ficam entre `<!-- claude -->` e `<!-- /claude -->`, ou entre `<!-- codex -->` e `<!-- /codex -->`. Depois de editar a fonte, refaça os arquivos gerados (as cópias soltas em `claude/`, `agentes/`, `codex/`, `cursor/` e `copilot/`, a árvore `plugin/` e os manifestos do plugin) e commite tudo. Se a fonte e os gerados estiverem fora de sincronia, o instalador e os testes recusam rodar.
 
 ```bash
 python instalar.py --gerar

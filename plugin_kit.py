@@ -131,7 +131,7 @@ def url_cursor(o):
 
 def cursor_importa_do_claude(k, m):
     """O Cursor importa os plugins do Claude, como o Superpowers: com o dev-ai-kit no Claude,
-    o clone nativo duplicaria a /demanda e o qa."""
+    o clone nativo duplicaria as skills e o qa do dev-ai-kit."""
     return k.tem(m, "claude") and bool(estado_claude(k)[0])
 
 

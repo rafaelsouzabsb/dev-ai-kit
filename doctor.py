@@ -454,7 +454,7 @@ def plugin(k, m):
         if pk.cursor_importa_do_claude(k, m):
             if pk.estado_cursor(k)[0]:
                 itens.append(_aviso("plugin", "cursor", "importa o do Claude e ainda tem o clone"
-                                    " nativo: /demanda e qa em dobro", corrigir))
+                                    " nativo: skills e qa do dev-ai-kit em dobro", corrigir))
             else:
                 itens.append(_ok("plugin", "cursor", "importa o do Claude"))
         else:

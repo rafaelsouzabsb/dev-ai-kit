@@ -11,7 +11,6 @@ model: sonnet
 ---
 name: qa
 description: Valida uma entrega com tela contra os critérios de aceite, rodando o app no navegador em desktop e mobile, e roda a regressão. Só reporta, não corrige. Convocado pela skill demanda.
-readonly: true
 ---
 
 <!-- /cursor -->

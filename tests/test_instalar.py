@@ -474,6 +474,22 @@ class PluginDoKit(unittest.TestCase):
         self.assertNotIn("qa", re.findall(r"[a-z-]+", texto))
         self.assertNotIn("resumo-sessao", texto)
 
+    def test_resumo_sessao_do_cursor_sem_o_que_e_so_do_claude(self):
+        def ler(*partes):
+            return instalar.ler(os.path.join(instalar.REPO, *partes))
+        cursor = ler("plugin", "cursor", "skills", "resumo-sessao", "SKILL.md")
+        for so_do_claude in ("$ARGUMENTS", "CLAUDE_SESSION_ID", "/compact", "~/.claude", "argument-hint"):
+            self.assertNotIn(so_do_claude, cursor)
+        self.assertIn("~/.cursor/resumos/", cursor)
+        self.assertIn("CLAUDE_SESSION_ID", ler("plugin", "claude", "skills", "resumo-sessao", "SKILL.md"))
+
+    def test_qa_do_cursor_sem_modo_so_leitura(self):
+        """No Cursor o modo so leitura bloqueia tambem o terminal, e o qa precisa rodar a regressao."""
+        for rel in ("cursor/agents/qa.md", "plugin/cursor/agents/qa.md"):
+            cabecalho = instalar.ler(os.path.join(instalar.REPO, rel)).split("---")[1]
+            self.assertRegex(cabecalho, r"(?m)^name: qa$", rel)
+            self.assertNotRegex(cabecalho, r"(?im)^\s*(readonly|permissionMode)\s*:", rel)
+
     def test_nome_do_qa_no_cursor_so_na_variante_do_plugin_do_claude(self):
         """O Cursor importa o plugin do Claude e la o agente e so `qa`."""
         nota = instalar.NOTA_QA_CURSOR.strip()

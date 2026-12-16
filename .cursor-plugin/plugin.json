@@ -1,7 +1,7 @@
 {
   "name": "dev-ai-kit",
-  "version": "1.0.9",
-  "description": "Skill demanda e agente qa do dev-ai-kit: triagem por tamanho e QA de tela.",
+  "version": "1.0.10",
+  "description": "Skills e agente do dev-ai-kit: /demanda, /resumo-sessao e o agente qa.",
   "author": {
     "name": "dev-ai-kit"
   },
@@ -10,6 +10,7 @@
     "demanda",
     "triagem",
     "qa",
+    "resumo-sessao",
     "skills",
     "workflow"
   ],
