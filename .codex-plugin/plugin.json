@@ -1,7 +1,33 @@
 {
   "name": "dev-ai-kit",
-  "version": "1.0.5",
-  "description": "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa.",
+  "version": "1.0.6",
+  "description": "Skill demanda do dev-ai-kit: classifica a task por tamanho antes de implementar.",
+  "author": {
+    "name": "dev-ai-kit"
+  },
+  "license": "MIT",
+  "keywords": [
+    "demanda",
+    "triagem",
+    "skills",
+    "workflow"
+  ],
   "skills": "./plugin/codex/skills/",
-  "hooks": {}
+  "hooks": {},
+  "interface": {
+    "displayName": "dev-ai-kit",
+    "shortDescription": "Triagem de demanda por tamanho",
+    "longDescription": "A skill demanda lê a task, classifica o tamanho e escolhe o caminho mais barato que entrega com segurança, chamando o Superpowers só em demanda grande.",
+    "developerName": "dev-ai-kit",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "Tenho uma demanda nova: use a skill demanda.",
+      "Classifique o tamanho desta task antes de implementar."
+    ]
+  }
 }

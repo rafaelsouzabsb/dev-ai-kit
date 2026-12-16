@@ -95,7 +95,7 @@ O `/demanda`, o `/resumo-sessao` e o agente `qa` entram como plugin, no molde do
 | Copilot | `copilot plugin marketplace add <dono>/dev-ai-kit#<tag>` e `copilot plugin install`; lê o `.github/plugin/plugin.json`, que aponta para a variante neutra | `/demanda` (sem prefixo) e agente `dev-ai-kit:qa` |
 | Cursor | não instala nada: importa os plugins do Claude, como o Superpowers. Sem o Claude, ficam as cópias soltas | os do Claude |
 
-Cada manifesto aponta para a sua variante em `plugin/` (`claude`, `codex`, `copilot`), gerada de `fontes/`. Nas variantes do Claude e do Copilot, o `/demanda` chama o agente por `dev-ai-kit:qa`; na do Codex, por `qa`.
+Cada manifesto aponta para a sua variante em `plugin/` (`claude`, `codex`, `copilot`), gerada de `fontes/`. Os manifestos levam autor, licença e palavras-chave, e o do Codex também o bloco `interface`, que é o que o navegador de plugins do app mostra. Nenhum leva `homepage` nem `repository`: a URL traz o login do dono, e o empacotamento recusa dado pessoal. O que muda em cada versão fica no [RELEASE-NOTES.md](../RELEASE-NOTES.md). Nas variantes do Claude e do Copilot, o `/demanda` chama o agente por `dev-ai-kit:qa`; na do Codex, por `qa`.
 
 **Cópias soltas.** Saem com backup só quando o plugin daquela ferramenta está confirmado no disco (versão lida da instalação); antes disso ficam, porque perder a `/demanda` é pior que tê-la duas vezes. O `~/.agents/skills/demanda` é lido por Codex, Copilot e Cursor, e no Copilot a skill pessoal esconde a do plugin com o mesmo nome: ele sai quando todas as presentes têm o plugin. Cópia editada na máquina fica, e o `--doctor` avisa que ela convive com o plugin.
 

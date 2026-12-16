@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -448,6 +449,49 @@ class PluginDoKit(unittest.TestCase):
         self.assertEqual(mkt["plugins"][0]["name"], instalar.KIT_PLUGIN)
         self.assertEqual(self._manifesto(".agents/plugins/marketplace.json")["plugins"][0]["name"],
                          instalar.KIT_PLUGIN)
+
+    def test_metadados_sem_url_nem_dono(self):
+        for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+                    ".github/plugin/plugin.json"):
+            m = self._manifesto(rel)
+            self.assertEqual(m["author"], {"name": instalar.KIT_PLUGIN}, rel)
+            self.assertEqual(m["license"], "MIT", rel)
+            self.assertTrue(m["keywords"], rel)
+        self.assertEqual(self._manifesto(".codex-plugin/plugin.json")["interface"]["developerName"],
+                         instalar.KIT_PLUGIN)
+        # a URL do repositorio leva o login do dono: nenhum manifesto, nem os marketplaces,
+        # carrega link em chave ou valor
+        for rel in instalar.manifestos_do_plugin():
+            texto = json.dumps(self._manifesto(rel), ensure_ascii=False)
+            self.assertNotIn("://", texto, rel)
+            self.assertNotRegex(texto, r'"(homepage|repository)"', rel)
+
+    def test_manifesto_do_codex_nao_anuncia_o_que_nao_leva(self):
+        m = self._manifesto(".codex-plugin/plugin.json")
+        texto = json.dumps(m, ensure_ascii=False).lower()
+        self.assertEqual(os.listdir(os.path.join(instalar.REPO, "plugin", "codex", "skills")),
+                         ["demanda"])
+        self.assertNotIn("qa", re.findall(r"[a-z-]+", texto))
+        self.assertNotIn("resumo-sessao", texto)
+
+    def test_notas_de_versao_comecam_pela_versao_atual(self):
+        """Sem a entrada da versao nova, o --publicar (que roda esta suite) recusa: quem
+        recebe a tag nao teria onde ver o que mudou."""
+        import datetime
+        texto = instalar.ler(os.path.join(instalar.REPO, "RELEASE-NOTES.md"))
+        secoes = re.split(r"(?m)^## ", texto)[1:]
+        self.assertTrue(secoes, "RELEASE-NOTES.md sem secoes")
+        versoes, datas = [], []
+        for secao in secoes:
+            titulo, _, corpo = secao.partition("\n")
+            achado = re.match(r"^(\d+)\.(\d+)\.(\d+) \((\d{4}-\d{2}-\d{2})\)$", titulo.strip())
+            self.assertTrue(achado, "secao fora do formato 'X.Y.Z (AAAA-MM-DD)': %r" % titulo)
+            self.assertTrue(corpo.strip(), "secao %s vazia" % titulo)
+            versoes.append(tuple(int(n) for n in achado.groups()[:3]))
+            datas.append(datetime.date.fromisoformat(achado.group(4)))
+        self.assertEqual(".".join(map(str, versoes[0])), instalar.KIT_PLUGIN_VERSAO)
+        self.assertEqual(versoes, sorted(set(versoes), reverse=True), "versoes fora de ordem")
+        self.assertEqual(datas, sorted(datas, reverse=True), "datas fora de ordem")
 
     def test_caminhos_dos_manifestos_existem(self):
         for rel in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json",

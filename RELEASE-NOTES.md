@@ -1,0 +1,36 @@
+# Notas de versão do plugin dev-ai-kit
+
+O que muda em cada tag `v<versão>` do plugin (`/demanda`, `/resumo-sessao` e o agente `qa`). Para receber uma versão nova, rode `python instalar.py --aplicar` em cada máquina e reinicie as ferramentas.
+
+## 1.0.6 (2026-12-15)
+
+- Os manifestos passam a trazer autor, licença e palavras-chave. No Codex, o plugin ganha nome, descrição curta e longa, categoria e prompts de exemplo no navegador de plugins do app.
+- No Codex, a descrição e as palavras-chave citam só o `demanda`, que é o que o plugin dele leva (o `qa` continua cópia solta em `~/.codex/agents/`).
+- Nenhuma mudança no texto das skills nem do agente.
+
+## 1.0.5 (2026-12-15)
+
+- `/demanda`: qualquer mudança de schema (até uma coluna opcional), de permissão ou de dado existente é sempre grande, sem reavaliar se o risco parece baixo. Antes, o modelo citava a regra e classificava como média ou pequena.
+- `/demanda`: a regra vale também para bug com causa evidente, e pedido para restringir ou liberar acesso conta como mudança de permissão, mesmo descrito como defeito.
+- `/demanda`: pequena é só uma camada (só back ou só front); back e front juntos é média, mesmo com poucos arquivos.
+- Testes de comportamento do `/demanda` com o `claude -p` de verdade (ver [guia/testes.md](guia/testes.md)).
+
+## 1.0.4 (2026-12-15)
+
+- `/demanda` no Codex: os revisores rodam com `gpt-6.3-astra` em esforço `high` e `fork_turns: "none"`; o implementador fica no modelo padrão de subagente da máquina.
+
+## 1.0.3 (2026-12-09)
+
+- `/demanda` grande: o `writing-plans` recebe o método subagent-driven como já escolhido e não pergunta Native ou SDD (mudança do Superpowers 7.0.2).
+
+## 1.0.2 (2026-12-06)
+
+- `/demanda` média no Claude: a revisão independente do diff roda com `opus` em esforço `high`.
+
+## 1.0.1 (2026-12-04)
+
+- `/resumo-sessao` grava o resumo em `~/.claude/hooks`, e não numa pasta relativa à skill, que muda a cada versão do plugin.
+
+## 1.0.0 (2026-12-04)
+
+- Primeira versão como plugin: `/demanda`, `/resumo-sessao` e o agente `qa`, com prefixo `dev-ai-kit:` e versão por tag.

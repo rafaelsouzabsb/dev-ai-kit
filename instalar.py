@@ -554,14 +554,30 @@ FONTES = {
 }
 
 KIT_PLUGIN = "dev-ai-kit"
-KIT_PLUGIN_VERSAO = "1.0.5"
+KIT_PLUGIN_VERSAO = "1.0.6"
 KIT_PLUGIN_REF = "v" + KIT_PLUGIN_VERSAO
 KIT_PLUGIN_DESCRICAO = "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa."
+KIT_PLUGIN_PALAVRAS = ["demanda", "triagem", "qa", "resumo-sessao", "skills", "workflow"]
+# Como o Codex mostra o plugin no navegador de plugins do app. Sem homepage nem repository:
+# a URL leva o login do dono, e o empacotamento recusa dado pessoal.
+KIT_PLUGIN_INTERFACE_CODEX = {
+    "displayName": KIT_PLUGIN,
+    "shortDescription": "Triagem de demanda por tamanho",
+    "longDescription": "A skill demanda lê a task, classifica o tamanho e escolhe o caminho "
+                       "mais barato que entrega com segurança, chamando o Superpowers só em "
+                       "demanda grande.",
+    "developerName": KIT_PLUGIN,
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": ["Tenho uma demanda nova: use a skill demanda.",
+                      "Classifique o tamanho desta task antes de implementar."],
+}
 
 
 def manifestos_do_plugin():
     """Um manifesto por ferramenta; cada um aponta so para a variante dela em plugin/."""
-    base = {"name": KIT_PLUGIN, "version": KIT_PLUGIN_VERSAO, "description": KIT_PLUGIN_DESCRICAO}
+    base = {"name": KIT_PLUGIN, "version": KIT_PLUGIN_VERSAO, "description": KIT_PLUGIN_DESCRICAO,
+            "author": {"name": KIT_PLUGIN}, "license": "MIT", "keywords": KIT_PLUGIN_PALAVRAS}
     return {
         ".claude-plugin/plugin.json": dict(base, skills="./plugin/claude/skills/",
                                            agents=["./plugin/claude/agents/qa.md"]),
@@ -569,8 +585,13 @@ def manifestos_do_plugin():
         ".claude-plugin/marketplace.json": {
             "name": KIT_PLUGIN, "owner": {"name": KIT_PLUGIN},
             "metadata": {"description": KIT_PLUGIN_DESCRICAO},
-            "plugins": [dict(base, source="./")]},
-        ".codex-plugin/plugin.json": dict(base, skills="./plugin/codex/skills/", hooks={}),
+            "plugins": [dict(base, source="./", category="development")]},
+        # o plugin do Codex so leva a demanda: o qa e copia solta e nao ha resumo-sessao
+        ".codex-plugin/plugin.json": dict(base, skills="./plugin/codex/skills/", hooks={},
+                                          description="Skill demanda do dev-ai-kit: classifica "
+                                                      "a task por tamanho antes de implementar.",
+                                          keywords=["demanda", "triagem", "skills", "workflow"],
+                                          interface=KIT_PLUGIN_INTERFACE_CODEX),
         ".agents/plugins/marketplace.json": {
             "name": KIT_PLUGIN, "interface": {"displayName": KIT_PLUGIN},
             "plugins": [{"name": KIT_PLUGIN, "source": {"source": "url", "url": "./"},

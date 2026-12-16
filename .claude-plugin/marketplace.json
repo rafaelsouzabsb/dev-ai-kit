@@ -9,9 +9,22 @@
   "plugins": [
     {
       "name": "dev-ai-kit",
-      "version": "1.0.5",
+      "version": "1.0.6",
       "description": "Skills e agentes do dev-ai-kit: /demanda, /resumo-sessao e o agente qa.",
-      "source": "./"
+      "author": {
+        "name": "dev-ai-kit"
+      },
+      "license": "MIT",
+      "keywords": [
+        "demanda",
+        "triagem",
+        "qa",
+        "resumo-sessao",
+        "skills",
+        "workflow"
+      ],
+      "source": "./",
+      "category": "development"
     }
   ]
 }
