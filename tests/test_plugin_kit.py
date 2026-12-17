@@ -29,6 +29,7 @@ class Base(unittest.TestCase):
                             ("CODEX", os.path.join(self.tmp, ".codex")),
                             ("COPILOT", os.path.join(self.tmp, ".copilot")),
                             ("BACKUP", os.path.join(self.tmp, "backup")),
+                            ("CURSOR_APP", os.path.join(self.tmp, "Cursor", "logs")),
                             ("run", lambda cmd, rotulo: self.comandos.append(cmd) or True),
                             ("codex_exe", lambda: "codex"),
                             ("copilot_exe", lambda: "copilot")):
@@ -397,6 +398,7 @@ class Cursor(Base):
 
     def test_com_o_plugin_do_claude_o_clone_sai_para_o_backup(self):
         self.m["ferramentas"] = {"cursor", "claude"}
+        self.log_cursor("20261216T100000", ("10:00:00.000", True))
         self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
         self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
         with mock.patch.object(plugin_kit, "instalar_claude", lambda k, m, a: False):
@@ -404,6 +406,90 @@ class Cursor(Base):
         self.assertFalse(os.path.isdir(self.pasta))
         self.assertTrue(os.path.isdir(os.path.join(instalar.BACKUP, "cursor-dev-ai-kit", ".git")))
         self.assertEqual(self.comandos, [])
+
+    def log_cursor(self, sessao, *cargas):
+        """Um log do Cursor com uma linha de carga de plugins por (hora, claude=true/false)."""
+        linhas = "".join("2026-12-16 %s [info] [x] [info] loadAllPlugins completed in 1ms"
+                         " (claude=%s, userLocal=true, total=2 plugins)\n"
+                         % (hora, "true" if claude else "false") for hora, claude in cargas)
+        instalar.gravar(os.path.join(instalar.CURSOR_APP, "logs", sessao, "window1", "agent.log"), linhas)
+
+    def test_importacao_vem_da_ultima_carga_da_ultima_sessao_com_carga(self):
+        self.assertIsNone(plugin_kit.importacao_cursor(K))
+        self.log_cursor("20261215T100000", ("10:00:00.000", False))
+        self.log_cursor("20261216T100000", ("10:00:00.000", True), ("10:05:00.000", False))
+        self.assertFalse(plugin_kit.importacao_cursor(K))
+        self.log_cursor("20261216T110000", ("11:00:00.000", True))
+        self.assertTrue(plugin_kit.importacao_cursor(K))
+        # sessao sem carga ainda (o Cursor abrindo) nao apaga o que a anterior disse
+        os.makedirs(os.path.join(instalar.CURSOR_APP, "logs", "20261216T120000"))
+        self.assertTrue(plugin_kit.importacao_cursor(K))
+
+    def test_com_a_importacao_desligada_clona_mesmo_com_o_plugin_do_claude(self):
+        self.m["ferramentas"] = {"cursor", "claude"}
+        self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
+        self.log_cursor("20261216T100000", ("10:00:00.000", False))
+        self.assertTrue(self.calado(plugin_kit.instalar_cursor, K, self.m, False)[0])
+        with mock.patch.object(plugin_kit, "instalar_claude", lambda k, m, a: False):
+            self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertEqual(self.comandos[0][:2], ["git", "clone"])
+        # o clone nativo passa a entregar o qa do Cursor, mesmo com o Claude na maquina
+        self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
+        self.assertIn("cursor/agents/qa.md", instalar.substituidos_pelo_plugin(self.m))
+
+    def test_sem_log_o_clone_que_existe_fica_e_e_atualizado(self):
+        self.m["ferramentas"] = {"cursor", "claude"}
+        self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
+        self.clone("0.0.1", "https://github.com/dono/dev-ai-kit.git")
+        with mock.patch.object(plugin_kit, "instalar_claude", lambda k, m, a: False):
+            self.calado(plugin_kit.instalar, K, self.m, True)
+        self.assertTrue(os.path.isdir(self.pasta))
+        self.assertIn(["checkout", "-q", instalar.KIT_PLUGIN_REF], [c[3:] for c in self.comandos])
+
+    def test_importacao_ligada_tira_o_qa_solto_e_nao_religa_o_clone(self):
+        self.m["ferramentas"] = {"cursor", "claude"}
+        self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
+        self.assertNotIn("cursor/agents/qa.md", instalar.substituidos_pelo_plugin(self.m))
+        self.log_cursor("20261216T100000", ("10:00:00.000", True))
+        self.assertIn("cursor/agents/qa.md", instalar.substituidos_pelo_plugin(self.m))
+        guardado = plugin_kit.pasta_cursor_desligada(K)
+        os.makedirs(os.path.join(guardado, ".git"))
+        self.calado(plugin_kit.ajustar, K, self.m, True, True)
+        self.assertTrue(os.path.isdir(guardado))
+        self.assertFalse(os.path.isdir(self.pasta))
+
+    def test_janela_de_agentes_vence_o_banco_que_vence_o_log(self):
+        import sqlite3
+        self.log_cursor("20261216T100000", ("10:00:00.000", True))
+        self.assertTrue(plugin_kit.importacao_cursor(K))
+        banco = os.path.join(instalar.CURSOR_APP, "User", "globalStorage", "state.vscdb")
+        os.makedirs(os.path.dirname(banco))
+        con = sqlite3.connect(banco)
+        con.execute("create table ItemTable (key text unique on conflict replace, value blob)")
+        con.execute("insert into ItemTable values ('cursor/thirdPartyExtensibilityEnabled', 'false')")
+        con.commit()
+        con.close()
+        self.assertFalse(plugin_kit.importacao_cursor(K))
+        self.assertFalse(plugin_kit.importacao_cursor_divergente(K))
+        self.gravar_json(os.path.join(instalar.CURSOR_APP, "molten", "run-modes.json"),
+                         {"mode": "smart_auto", "thirdPartyExtensibility": True,
+                          "glassSeen": {"thirdPartyExtensibility": False}})
+        self.assertTrue(plugin_kit.importacao_cursor(K))
+        self.gravar_json(os.path.join(instalar.CURSOR_APP, "molten", "run-modes.json"),
+                         {"thirdPartyExtensibility": False})
+        con = sqlite3.connect(banco)
+        con.execute("insert into ItemTable values ('cursor/thirdPartyExtensibilityEnabled', 'true')")
+        con.commit()
+        con.close()
+        self.assertFalse(plugin_kit.importacao_cursor(K))
+        self.assertTrue(plugin_kit.importacao_cursor_divergente(K))
+
+    def test_varias_janelas_vale_a_hora_e_nao_a_ordem_dos_arquivos(self):
+        base = os.path.join(instalar.CURSOR_APP, "logs", "20261216T100000")
+        linha = ("2026-12-16 %s [info] [x] [info] loadAllPlugins completed in 1ms (claude=%s)\n")
+        instalar.gravar(os.path.join(base, "window1_wb0", "a.log"), linha % ("10:09:00.000", "false"))
+        instalar.gravar(os.path.join(base, "window1_wb1", "a.log"), linha % ("10:01:00.000", "true"))
+        self.assertFalse(plugin_kit.importacao_cursor(K))
 
     def test_pasta_que_nao_e_clone_fica(self):
         os.makedirs(self.pasta)
@@ -476,10 +562,20 @@ class Cursor(Base):
         self.assertEqual(niveis(), [("cursor", "FALHA")])
         self.clone(instalar.KIT_PLUGIN_VERSAO, "https://github.com/dono/dev-ai-kit.git")
         self.assertEqual(niveis(), [("cursor", "OK")])
-        # com o plugin no Claude, o clone que sobrou e duplicata
+        # com o plugin no Claude e a importacao ligada, o clone que sobrou e duplicata
         self.m["ferramentas"] = {"cursor", "claude"}
         self.claude_instalado(instalar.KIT_PLUGIN_VERSAO, plugin_kit.fonte_claude(GITHUB))
+        self.assertIn(("cursor", "OK"), niveis())
+        self.log_cursor("20261216T090000", ("09:00:00.000", True))
         self.assertIn(("cursor", "AVISO"), niveis())
+        # sem o clone, importar do Claude tambem e aviso: o kit quer a importacao desligada
+        shutil.rmtree(self.pasta)
+        itens = [i for i in doctor.plugin(K, self.m) if i.nome == "cursor"]
+        self.assertEqual([i.nivel for i in itens], ["AVISO"])
+        self.assertIn("Third-Party Imports", itens[0].correcao)
+        # desligada, o clone volta a ser o esperado
+        self.log_cursor("20261216T100000", ("10:00:00.000", False))
+        self.assertIn(("cursor", "FALHA"), niveis())
 
 
 if __name__ == "__main__":

@@ -179,7 +179,7 @@ Todo arquivo sobrescrito ganha backup em `~/.claude/backups/dev-ai-setup/<data-h
 
 **O Superpowers e o Playwright ficam em versão fixa.** O Playwright MCP entra como `@playwright/mcp@0.0.86` (`PLAYWRIGHT_VERSAO`), não mais `@latest`. Uma entrada antiga com `@latest` no Claude, no Cursor ou no Copilot não é trocada sozinha (servidor com o mesmo nome fica como está); o `--doctor` a aponta, e para corrigir é remover a entrada e rodar o `--aplicar`.
 
-**O Superpowers fica numa versão fixa** (`SUPERPOWERS_REF` no `instalar.py`, hoje `v7.0.2`), igual no Claude, no Codex, no Cursor e no Copilot. O `--aplicar` leva todas para essa versão. Para atualizar, troque a constante, rode os testes, commite e aplique em cada máquina.
+**O Superpowers fica numa versão fixa** (`SUPERPOWERS_REF` no `instalar.py`, hoje `v7.0.2`), igual no Claude, no Codex, no Cursor e no Copilot. No Cursor, o kit usa clones próprios do Superpowers e do plugin dev-ai-kit, e isso pede desligar uma vez a importação dos plugins do Claude no Cursor ([como](guia/como-funciona.md#cursor-independente-do-claude)). O `--aplicar` leva todas para essa versão. Para atualizar, troque a constante, rode os testes, commite e aplique em cada máquina.
 
 **O plugin `dev-ai-kit` também** (`KIT_PLUGIN_VERSAO`, tag `v<versão>` do repositório público). Mudou o `/demanda`, o `/resumo-sessao` ou o `qa`: suba a constante, registre o que mudou no [RELEASE-NOTES.md](RELEASE-NOTES.md) (sem a entrada da versão nova, os testes falham), rode `--gerar` e os testes, commite, `--publicar` (cria a tag) e `--aplicar` em cada máquina. Sem subir a versão, o `--publicar` recusa, porque a máquina na tag antiga nunca receberia a mudança.
 

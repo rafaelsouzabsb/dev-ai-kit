@@ -129,10 +129,95 @@ def url_cursor(o):
     return o["caminho"] if o["tipo"] == "local" else "https://github.com/%s.git" % o["repo"]
 
 
+_LINHA_PLUGINS = re.compile(r"^(\S+ \S+) .*loadAllPlugins completed .*\(claude=(true|false)\b")
+
+
+def importacao_cursor(k):
+    """True/False: o Cursor importa os plugins do Claude (Settings > Agents > Third-Party
+    Imports; em portugues, Importacoes > Plugins, habilidades e configuracoes de terceiros);
+    None sem nada que diga.
+
+    A chave mora em dois lugares, e vale o primeiro que a tiver: a janela de agentes do
+    Cursor 3.35, que grava na hora em molten/run-modes.json; o banco da janela do editor,
+    que so grava quando a chave sai do padrao e com atraso; e, por ultimo, os logs da janela
+    do editor, que registram cada carga de plugins com claude=true ou false."""
+    for leitura in (_importacao_janela_de_agentes, _importacao_banco, _importacao_logs):
+        valor = leitura(k)
+        if valor is not None:
+            return valor
+    return None
+
+
+def importacao_cursor_divergente(k):
+    """A janela de agentes desligou a importacao e o banco da janela do editor ainda diz
+    ligada: cada janela tem a sua copia da chave."""
+    return _importacao_janela_de_agentes(k) is False and _importacao_banco(k) is True
+
+
+def _importacao_janela_de_agentes(k):
+    valor = _json(k, os.path.join(k.CURSOR_APP, "molten", "run-modes.json")).get(
+        "thirdPartyExtensibility")
+    return valor if isinstance(valor, bool) else None
+
+
+def _importacao_banco(k):
+    banco = os.path.join(k.CURSOR_APP, "User", "globalStorage", "state.vscdb")
+    if not os.path.isfile(banco):
+        return None
+    try:
+        import pathlib
+        import sqlite3
+        # so leitura pelo URI: o Cursor aberto continua dono do banco e do WAL
+        con = sqlite3.connect(pathlib.Path(banco).as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            linha = con.execute("select value from ItemTable where key = ?",
+                                ("cursor/thirdPartyExtensibilityEnabled",)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return None
+    return {"true": True, "false": False}.get(str(linha[0]).strip()) if linha else None
+
+
+def _importacao_logs(k):
+    """Ultima carga de plugins da sessao de log mais recente que tem uma. Sessao so com a
+    janela de agentes nao carrega plugins pelo editor e fica sem a linha."""
+    logs = os.path.join(k.CURSOR_APP, "logs")
+    try:
+        sessoes = sorted(d for d in os.listdir(logs) if os.path.isdir(os.path.join(logs, d)))
+    except OSError:
+        return None
+    for sessao in reversed(sessoes):
+        ultima = None
+        for raiz, _, arquivos in os.walk(os.path.join(logs, sessao)):
+            for nome in arquivos:
+                if not nome.endswith(".log"):
+                    continue
+                try:
+                    with open(os.path.join(raiz, nome), encoding="utf-8", errors="replace") as f:
+                        for linha in f:
+                            achado = _LINHA_PLUGINS.match(linha)
+                            if achado and (ultima is None or achado.group(1) >= ultima[0]):
+                                ultima = (achado.group(1), achado.group(2) == "true")
+                except OSError:
+                    continue
+        if ultima:
+            return ultima[1]
+    return None
+
+
+def importa_sem_clone(importacao, clone):
+    """Com a importacao ligada, o importado vale e o clone e duplicata. Sem log (o Cursor
+    guarda poucas sessoes), o clone que ja existe fica: so quem desligou a importacao o tem."""
+    return importacao is True or (importacao is None and not clone)
+
+
 def cursor_importa_do_claude(k, m):
-    """O Cursor importa os plugins do Claude, como o Superpowers: com o dev-ai-kit no Claude,
-    o clone nativo duplicaria as skills e o qa do dev-ai-kit."""
-    return k.tem(m, "claude") and bool(estado_claude(k)[0])
+    """O Cursor usa o dev-ai-kit importado do Claude, e nao o clone nativo. Com a importacao
+    ligada, o clone duplicaria as skills e o qa, e nao ha como desligar a importacao de um
+    plugin so: o Cursor segue o enabledPlugins do Claude."""
+    return (k.tem(m, "claude") and bool(estado_claude(k)[0])
+            and importa_sem_clone(importacao_cursor(k), bool(estado_cursor(k)[0])))
 
 
 def em_dia(o, k, ferramenta):
@@ -329,13 +414,16 @@ def tirar_cursor(k, aplicar, motivo):
 def instalar_cursor(k, m, aplicar):
     """Clone do repositorio publico na tag, como plugin local do Cursor, que so instala
     plugin de marketplace pela tela: pasta em plugins/local com o .cursor-plugin/plugin.json.
-    So sem o plugin do Claude, que o Cursor ja importa."""
+    So quando o Cursor nao importa o plugin do Claude (cursor_importa_do_claude)."""
     o = m.get("plugin_origem")
     if not o or k.desligada(m, PECA):
         return False
     # na previa o Claude ainda nao instalou; no --aplicar ele instala antes, e o Cursor importa
-    if cursor_importa_do_claude(k, m) or (not aplicar and k.tem(m, "claude")):
-        return tirar_cursor(k, aplicar, "o Cursor importa o do Claude")
+    if cursor_importa_do_claude(k, m) or (
+            not aplicar and k.tem(m, "claude")
+            and importa_sem_clone(importacao_cursor(k), bool(estado_cursor(k)[0]))):
+        return tirar_cursor(k, aplicar, "o Cursor importa o do Claude; para usar o clone,"
+                                        " desligue a importacao de terceiros no Cursor")
     if em_dia(o, k, "cursor"):
         return False
     pasta = pasta_cursor(k)
@@ -399,7 +487,8 @@ def ajustar(k, m, aplicar, religar=False):
     if ligado and not religar:
         return False
     pendente = False
-    if k.tem(m, "cursor"):
+    # com a importacao ligada, religar o clone o poria ao lado do importado do Claude
+    if k.tem(m, "cursor") and not (ligado and cursor_importa_do_claude(k, m)):
         if ligado:
             pendente = mover_cursor(k, pasta_cursor_desligada(k), pasta_cursor(k), aplicar,
                                     "liga   plugin dev-ai-kit nativo do Cursor",

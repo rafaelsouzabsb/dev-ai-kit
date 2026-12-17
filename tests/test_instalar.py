@@ -347,7 +347,7 @@ class EdicaoNaMaquina(unittest.TestCase):
         # faz o teste mexer na maquina real (aconteceu com LANCADOR e CODEX_HOOKS)
         nomes = ("CLAUDE", "ESTADO", "HOOKDIR", "CODEX", "SETTINGS", "REGRAS_LOCAL", "BACKUP", "BACKUP_ORIGINAL",
                  "LANCADOR", "CODEX_HOOKS", "AGENTSMD", "AGENTS_SKILLS", "CONFIG",
-                 "CURSOR", "COPILOT", "VSCODE_SETTINGS", "PECAS_ARQ", "GUARDADIR",
+                 "CURSOR", "CURSOR_APP", "COPILOT", "VSCODE_SETTINGS", "PECAS_ARQ", "GUARDADIR",
                  "instalar_superpowers", "instalar_superpowers_codex",
                  "instalar_superpowers_cursor", "instalar_superpowers_copilot",
                  "instalar_dependencias", "instalar_mcp_claude", "ajustar_superpowers",
@@ -374,6 +374,7 @@ class EdicaoNaMaquina(unittest.TestCase):
         instalar.AGENTSMD = os.path.join(instalar.CODEX, "AGENTS.md")
         instalar.AGENTS_SKILLS = os.path.join(self.tmp, ".agents", "skills")
         instalar.CURSOR = os.path.join(self.tmp, ".cursor")
+        instalar.CURSOR_APP = os.path.join(self.tmp, "Cursor")
         instalar.COPILOT = os.path.join(self.tmp, ".copilot")
         instalar.VSCODE_SETTINGS = os.path.join(self.tmp, "Code", "User", "settings.json")
         instalar.SETTINGS = os.path.join(instalar.CLAUDE, "settings.json")
@@ -1142,8 +1143,9 @@ class SuperpowersCursorECopilot(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.orig = (instalar.CURSOR, instalar.COPILOT, instalar.run, instalar.shutil.which,
-                     instalar.superpowers_versao, instalar.BACKUP)
+                     instalar.superpowers_versao, instalar.BACKUP, instalar.CURSOR_APP)
         instalar.CURSOR = os.path.join(self.tmp, ".cursor")
+        instalar.CURSOR_APP = os.path.join(self.tmp, "Cursor")
         instalar.COPILOT = os.path.join(self.tmp, ".copilot")
         instalar.BACKUP = os.path.join(self.tmp, "backup")
         instalar.superpowers_versao = lambda: None
@@ -1152,7 +1154,7 @@ class SuperpowersCursorECopilot(unittest.TestCase):
 
     def tearDown(self):
         (instalar.CURSOR, instalar.COPILOT, instalar.run, instalar.shutil.which,
-         instalar.superpowers_versao, instalar.BACKUP) = self.orig
+         instalar.superpowers_versao, instalar.BACKUP, instalar.CURSOR_APP) = self.orig
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def manifesto(self, pasta, sub, versao):
@@ -1180,6 +1182,9 @@ class SuperpowersCursorECopilot(unittest.TestCase):
 
     def test_cursor_usa_o_do_claude_e_o_clone_vai_para_o_backup(self):
         instalar.superpowers_versao = lambda: instalar.SUPERPOWERS_REF.lstrip("v")
+        instalar.gravar(os.path.join(instalar.CURSOR_APP, "logs", "20261216T1", "main.log"),
+                        "2026-12-16 20:00:00.000 [info] loadAllPlugins completed in 1ms"
+                        " (claude=true, userLocal=true)\n")
         pasta = instalar.superpowers_cursor_pasta()
         self.manifesto(pasta, ".cursor-plugin", instalar.SUPERPOWERS_REF.lstrip("v"))
         os.makedirs(os.path.join(pasta, ".git"))
@@ -1191,6 +1196,22 @@ class SuperpowersCursorECopilot(unittest.TestCase):
         self.assertFalse(os.path.isdir(pasta))
         self.assertTrue(os.path.isdir(os.path.join(instalar.BACKUP, "cursor-superpowers")))
         self.assertEqual(self.comandos, [])
+
+    def test_cursor_com_a_importacao_desligada_clona_mesmo_com_o_do_claude(self):
+        instalar.superpowers_versao = lambda: instalar.SUPERPOWERS_REF.lstrip("v")
+        instalar.gravar(os.path.join(instalar.CURSOR_APP, "logs", "20261216T1", "main.log"),
+                        "2026-12-16 20:00:00.000 [info] loadAllPlugins completed in 1ms"
+                        " (claude=false, userLocal=true)\n")
+        self.calado(instalar.instalar_superpowers_cursor, True)
+        self.assertEqual(self.comandos[0][:2], ["git", "clone"])
+
+    def test_cursor_sem_log_mantem_o_clone_que_existe(self):
+        instalar.superpowers_versao = lambda: instalar.SUPERPOWERS_REF.lstrip("v")
+        pasta = instalar.superpowers_cursor_pasta()
+        self.manifesto(pasta, ".cursor-plugin", instalar.SUPERPOWERS_REF.lstrip("v"))
+        os.makedirs(os.path.join(pasta, ".git"))
+        self.assertFalse(self.calado(instalar.instalar_superpowers_cursor, True)[0])
+        self.assertTrue(os.path.isdir(pasta))
 
     def test_cursor_com_o_do_claude_nao_clona(self):
         instalar.superpowers_versao = lambda: instalar.SUPERPOWERS_REF.lstrip("v")

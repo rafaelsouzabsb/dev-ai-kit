@@ -397,6 +397,12 @@ def clis(k, m):
     return itens
 
 
+# o Cursor so importa plugins do Claude todos juntos; desligada, o kit clona os proprios
+DESLIGAR_IMPORTACAO = ("no Cursor, desligue Settings > Agents > Third-Party Imports (em portugues,"
+                       " Importacoes > Plugins, habilidades e configuracoes de terceiros) e rode"
+                       " o --aplicar, para usar os clones do kit")
+
+
 def superpowers(k, m):
     itens = []
     alvo = k.SUPERPOWERS_REF.lstrip("v")
@@ -420,8 +426,9 @@ def superpowers(k, m):
                 ref or "sem versao fixa", k.SUPERPOWERS_REF, "" if ligado else " (plugin ausente)"),
                 corrigir))
     if k.tem(m, "cursor"):
-        if k.tem(m, "claude") and do_claude == alvo:
-            itens.append(_ok("superpowers", "cursor", "importa o do Claude (%s)" % alvo))
+        if k.tem(m, "claude") and k.superpowers_cursor_importa():
+            itens.append(_aviso("superpowers", "cursor", "importa o do Claude (%s)" % alvo,
+                                DESLIGAR_IMPORTACAO))
         else:
             itens.append(conferir("cursor", k.versao_plugin(k.superpowers_cursor_pasta())))
     if k.tem(m, "copilot"):
@@ -451,12 +458,18 @@ def plugin(k, m):
             itens.append(_falha("plugin", f, "%s, esperado %s" % (versao or "nao instalado",
                                                                   pk.descrever(o)), corrigir))
     if k.tem(m, "cursor"):
+        if pk.importacao_cursor_divergente(k):
+            itens.append(_aviso("plugin", "cursor importacao", "desligada na janela de agentes,"
+                                " ligada no banco da janela do editor: la os plugins podem"
+                                " aparecer em dobro", "desligue a mesma chave tambem nas"
+                                " configuracoes de uma janela do editor do Cursor"))
         if pk.cursor_importa_do_claude(k, m):
             if pk.estado_cursor(k)[0]:
                 itens.append(_aviso("plugin", "cursor", "importa o do Claude e ainda tem o clone"
                                     " nativo: skills e qa do dev-ai-kit em dobro", corrigir))
             else:
-                itens.append(_ok("plugin", "cursor", "importa o do Claude"))
+                itens.append(_aviso("plugin", "cursor", "importa o do Claude",
+                                    DESLIGAR_IMPORTACAO))
         else:
             versao = pk.confirmado(k, "cursor")
             if versao if o["tipo"] == "local" else pk.em_dia(o, k, "cursor"):

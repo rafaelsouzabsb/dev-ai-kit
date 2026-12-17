@@ -74,6 +74,8 @@ AGENTSMD = os.path.join(CODEX, "AGENTS.md")
 AGENTS_SKILLS = os.path.join(HOME, ".agents", "skills")
 CODEX_HOOKS = os.path.join(CODEX, "hooks.json")
 CURSOR = os.path.join(HOME, ".cursor")
+# os dados do app dizem se o Cursor importa os plugins do Claude (plugin_kit.importacao_cursor)
+CURSOR_APP = os.path.join(plataforma.config_de_apps(), "Cursor")
 COPILOT = os.path.join(HOME, ".copilot")
 LAUNCHAGENTS = plataforma.pasta_launchagents(HOME)
 VSCODE_SETTINGS = plataforma.vscode_settings()
@@ -730,11 +732,15 @@ def substituidos_pelo_plugin(m):
     disco: perder a /demanda e pior que te-la duas vezes."""
     k = sys.modules[__name__]
     no = {f: tem(m, f) and bool(plugin_kit.confirmado(k, f)) for f in ("claude", "codex", "copilot")}
-    # o Cursor importa os plugins do Claude, como no tirar_superpowers_cursor; sem o Claude,
-    # vale o clone nativo, que traz a variante do Cursor
-    nativo = tem(m, "cursor") and not no["claude"] and bool(plugin_kit.confirmado(k, "cursor"))
-    no["cursor"] = tem(m, "cursor") and (no["claude"] or nativo)
-    prefixos = ["cursor/agents/qa.md"] if nativo else []
+    # com a importacao ligada, o Cursor usa o plugin do Claude, como no tirar_superpowers_cursor;
+    # desligada ou sem o Claude, vale o clone nativo, que traz a variante do Cursor
+    importa = tem(m, "cursor") and plugin_kit.cursor_importa_do_claude(k, m)
+    nativo = tem(m, "cursor") and not importa and bool(plugin_kit.confirmado(k, "cursor"))
+    no["cursor"] = importa or nativo
+    # o qa importado entra sem prefixo e o solto ficaria em dobro; so com a importacao lida
+    # no log, porque desligada sem o --aplicar o Cursor ficaria sem qa
+    confirmada = importa and plugin_kit.importacao_cursor(k) is True
+    prefixos = ["cursor/agents/qa.md"] if nativo or confirmada else []
     if no["claude"]:
         prefixos += ["claude/skills/demanda/", "claude/skills/resumo-sessao/", "claude/agents/qa.md"]
     # ~/.agents/skills e de tres ferramentas, e a skill pessoal esconde a do plugin no Copilot:
@@ -1642,12 +1648,15 @@ def status(m):
     print("  kit no repo   : %s" % commit_repo())
     print("  Superpowers   : Claude %s, Codex %s, Cursor %s, Copilot %s (fixado %s)" % (
         superpowers_versao() or "-", superpowers_codex_estado()[0] or "-",
-        versao_plugin(superpowers_cursor_pasta()) or "-",
+        "importa do Claude" if tem(m, "cursor") and superpowers_cursor_importa()
+        else versao_plugin(superpowers_cursor_pasta()) or "-",
         versao_plugin(superpowers_copilot_pasta()) or "-", SUPERPOWERS_REF))
     k = sys.modules[__name__]
+    no_cursor = ("importa do Claude" if tem(m, "cursor") and plugin_kit.cursor_importa_do_claude(k, m)
+                 else plugin_kit.confirmado(k, "cursor") or "-")
     print("  Plugin kit    : Claude %s, Codex %s, Copilot %s, Cursor %s (fixado %s)" % tuple(
-        [plugin_kit.confirmado(k, f) or "-" for f in ("claude", "codex", "copilot", "cursor")]
-        + [KIT_PLUGIN_REF]))
+        [plugin_kit.confirmado(k, f) or "-" for f in ("claude", "codex", "copilot")]
+        + [no_cursor, KIT_PLUGIN_REF]))
     print("  arquivos      : %d com assinatura" % len(est.get("instalados", {})))
     print("  desligadas    : %s" % (", ".join(sorted(m.get("desligadas") or ())) or "nenhuma"))
     for i, linha in enumerate(kit_extras.linhas_status(sys.modules[__name__], m)):
@@ -2296,6 +2305,14 @@ def superpowers_cursor_pasta():
     return os.path.join(CURSOR, "plugins", "local", "superpowers")
 
 
+def superpowers_cursor_importa():
+    """O Cursor usa o Superpowers importado do Claude, na versao fixa, e nao o clone."""
+    return (superpowers_versao() == SUPERPOWERS_REF.lstrip("v")
+            and plugin_kit.importa_sem_clone(plugin_kit.importacao_cursor(sys.modules[__name__]),
+                                             os.path.isdir(os.path.join(superpowers_cursor_pasta(),
+                                                                        ".git"))))
+
+
 def instalar_superpowers_cursor(aplicar):
     """Clone do Superpowers na tag fixa, como plugin local do Cursor. True = algo pendente.
 
@@ -2304,7 +2321,7 @@ def instalar_superpowers_cursor(aplicar):
     por arquivo.
     """
     pasta = superpowers_cursor_pasta()
-    if superpowers_versao() == SUPERPOWERS_REF.lstrip("v"):
+    if superpowers_cursor_importa():
         return tirar_superpowers_cursor(pasta, aplicar)
     atual = versao_plugin(pasta)
     if atual == SUPERPOWERS_REF.lstrip("v"):
@@ -2331,17 +2348,22 @@ def instalar_superpowers_cursor(aplicar):
 
 
 def tirar_superpowers_cursor(pasta, aplicar):
-    """O Cursor importa os plugins do Claude: com o Superpowers do Claude na versao fixa,
-    o clone proprio do kit duplicaria as skills. Vai para o backup. True = algo pendente."""
+    """Com a importacao dos plugins do Claude ligada no Cursor e o Superpowers do Claude na
+    versao fixa, o clone proprio do kit duplicaria as skills. Vai para o backup. True = algo
+    pendente."""
     if not os.path.isdir(os.path.join(pasta, ".git")):
         return False
     if not aplicar:
         print("  sai    plugin Superpowers local do Cursor (o Cursor importa o do Claude)")
         return True
     destino = os.path.join(BACKUP, "cursor-superpowers")
-    if not os.path.isdir(BACKUP):
-        os.makedirs(BACKUP)
-    shutil.move(pasta, destino)
+    try:
+        if not os.path.isdir(BACKUP):
+            os.makedirs(BACKUP)
+        shutil.move(pasta, destino)
+    except OSError as e:
+        aviso("nao deu para mover %s (feche o Cursor e rode de novo): %s" % (pasta, e))
+        return True
     print("  saiu   plugin Superpowers local do Cursor; o Cursor usa o importado do Claude")
     return False
 
@@ -2398,7 +2420,7 @@ def ajustar_plugin_kit(m, aplicar, religar=False):
 
 def ajustar_superpowers(m, aplicar, religar=False):
     """Leva o Superpowers do Codex e do Copilot ao estado da peca. O do Claude vai pelo
-    settings_mesclado, e o Cursor segue o Claude, de onde importa. True = algo pendente.
+    settings_mesclado, e o Cursor segue o Claude enquanto importa dele. True = algo pendente.
 
     Ligado, so mexe com religar (o --ligar): como o setdefault do Claude, o --aplicar nao
     religa o plugin que alguem desligou na mao."""
@@ -2427,8 +2449,7 @@ def ajustar_superpowers(m, aplicar, religar=False):
             if aplicar:
                 run([exe, "plugin", "enable" if ligado else "disable",
                      "superpowers@superpowers-dev"], "copilot plugin")
-    if (not ligado and tem(m, "cursor") and not tem(m, "claude")
-            and os.path.isdir(superpowers_cursor_pasta())):
+    if not ligado and tem(m, "cursor") and os.path.isdir(superpowers_cursor_pasta()):
         aviso("Superpowers do Cursor e um clone local: desligue pela tela de plugins")
     return pendente
 

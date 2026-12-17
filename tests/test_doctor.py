@@ -147,6 +147,22 @@ class Doctor(base.EdicaoNaMaquina):
             a = achar(doctor.superpowers(self.k, self.m), "superpowers", "claude")
         self.assertEqual([i.nivel for i in a], ["OK"])
 
+    def test_superpowers_do_cursor_segue_a_importacao(self):
+        instalar.gravar(os.path.join(instalar.CLAUDE, "plugins", "installed_plugins.json"),
+                        json.dumps({"plugins": {"superpowers@superpowers-dev":
+                                                [{"version": "7.0.2"}]}}))
+        m = dict(self.m, ferramentas=set(self.m["ferramentas"]) | {"claude", "cursor"})
+        with mock.patch.object(instalar, "SUPERPOWERS_REF", "v7.0.2"):
+            a = achar(doctor.superpowers(self.k, m), "superpowers", "cursor")
+            self.assertEqual([i.nivel for i in a], ["AVISO"])
+            self.assertIn("Third-Party Imports", a[0].correcao)
+            # importacao desligada: vale o clone do kit, que ainda nao existe
+            instalar.gravar(os.path.join(instalar.CURSOR_APP, "logs", "20261216T1", "agent.log"),
+                            "2026-12-16 10:00:00.000 [info] loadAllPlugins completed in 1ms"
+                            " (claude=false)\n")
+            a = achar(doctor.superpowers(self.k, m), "superpowers", "cursor")
+        self.assertEqual([i.nivel for i in a], ["FALHA"])
+
     def test_dois_claude_no_path_e_aviso(self):
         pastas = []
         for n in ("a", "b"):
