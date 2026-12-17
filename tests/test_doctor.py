@@ -75,6 +75,22 @@ class Imprimir(unittest.TestCase):
         self.assertIn("  AVISO  base: git\n", saida)
 
 
+class RodarComPrazo(unittest.TestCase):
+    """Processos de verdade: a classe Doctor troca o subprocess.run por um falso."""
+
+    def test_rodar_com_prazo_nao_espera_o_neto_que_segura_a_saida(self):
+        # o git.exe some e o git-remote-https fica: aqui, um python que deixa um neto dormindo
+        neto = "import time; time.sleep(30)"
+        filho = ("import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]);"
+                 " time.sleep(30)" % neto)
+        inicio = time.time()
+        r = instalar._rodar_com_prazo([sys.executable, "-c", filho], 1, dict(os.environ))
+        self.assertIsNone(r)
+        self.assertLess(time.time() - inicio, 15)
+        self.assertEqual(instalar._rodar_com_prazo([sys.executable, "-c", "print('v1')"], 10,
+                                                   dict(os.environ)), (0, "v1\n" if os.name != "nt" else "v1\r\n"))
+
+
 class Doctor(base.EdicaoNaMaquina):
     def setUp(self):
         super().setUp()
@@ -146,6 +162,54 @@ class Doctor(base.EdicaoNaMaquina):
         with mock.patch.object(instalar, "SUPERPOWERS_REF", "v7.0.2"):
             a = achar(doctor.superpowers(self.k, self.m), "superpowers", "claude")
         self.assertEqual([i.nivel for i in a], ["OK"])
+
+    def test_superpowers_versao_nova_publicada_e_aviso(self):
+        casos = (("v7.1.0", "v7.2.0", "AVISO"), ("v7.1.0", "v8.0.0", "AVISO"),
+                 ("v7.9.0", "v7.10.0", "AVISO"),  # comparado como texto, daria OK
+                 ("v7.10.0", "v7.9.0", "OK"),     # comparado como texto, daria AVISO
+                 ("v7.1.0", "v7.1.0", "OK"), ("v7.1.0", "v7.0.2", "OK"), ("v7.1.0", None, "OK"))
+        for fixa, nova, nivel in casos:
+            with mock.patch.object(instalar, "SUPERPOWERS_REF", fixa), \
+                    mock.patch.object(instalar, "superpowers_estavel_mais_nova",
+                                      lambda timeout=10, n=nova: n):
+                a = achar(doctor.superpowers(self.k, self.m), "superpowers", "versao nova")
+            self.assertEqual([i.nivel for i in a], [nivel], (fixa, nova))
+            if nivel == "AVISO":
+                self.assertIn(nova, a[0].detalhe)
+                self.assertIn("SUPERPOWERS_REF", a[0].correcao)
+
+    def test_superpowers_versao_nova_nao_consulta_sem_ferramenta(self):
+        chamadas = []
+        m = dict(self.m, ferramentas=set())
+        with mock.patch.object(instalar, "superpowers_estavel_mais_nova",
+                               lambda timeout=10: chamadas.append(1)):
+            self.assertEqual(doctor.superpowers(self.k, m), [])
+        self.assertEqual(chamadas, [])
+
+    def test_superpowers_estavel_mais_nova_le_as_tags_do_git(self):
+        saida = "".join("%040d\trefs/tags/%s\n" % (0, t) for t in
+                        ("v6.4.2", "v7.10.0", "v7.9.1", "v8.0.0-beta.1", "release-7", "v7.1.0"))
+        chamadas = []
+
+        def rodar(resposta):
+            def f(cmd, timeout, env):
+                chamadas.append((cmd, timeout, env))
+                return resposta
+            return f
+        original = self.orig["superpowers_estavel_mais_nova"]
+        with mock.patch.object(instalar, "_rodar_com_prazo", rodar((0, saida))):
+            self.assertEqual(original(timeout=3), "v7.10.0")
+        cmd, timeout, env = chamadas[0]
+        self.assertEqual(cmd[0], "git")
+        self.assertIn("ls-remote", cmd)
+        self.assertIn("http.lowSpeedTime=3", cmd)
+        self.assertEqual(timeout, 3)
+        self.assertIn("BatchMode=yes", env["GIT_SSH_COMMAND"])
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        # codigo diferente de zero vale como sem resposta, mesmo com tag na saida
+        for resposta in ((128, saida), None, (0, "")):
+            with mock.patch.object(instalar, "_rodar_com_prazo", rodar(resposta)):
+                self.assertIsNone(original(timeout=3), resposta)
 
     def test_superpowers_do_cursor_segue_a_importacao(self):
         instalar.gravar(os.path.join(instalar.CLAUDE, "plugins", "installed_plugins.json"),

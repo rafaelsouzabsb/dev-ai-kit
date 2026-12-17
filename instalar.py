@@ -119,7 +119,7 @@ CATEGORIAS = [
     (u"06 - APRENDIZADOS", u"Lições transversais, úteis em projetos futuros", "fdd835"),
 ]
 
-SUPERPOWERS_REF = "v7.0.2"  # mesma versao no Claude e no Codex; troque aqui para atualizar
+SUPERPOWERS_REF = "v7.1.0"  # mesma versao no Claude e no Codex; troque aqui para atualizar
 SUPERPOWERS_MKT = {"source": {"source": "github", "repo": "obra/superpowers",
                               "ref": SUPERPOWERS_REF}}
 
@@ -1081,6 +1081,66 @@ def superpowers_versao():
         return entradas[0].get("version") if entradas else None
     except Exception:
         return None
+
+
+def _semver(tag):
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)$", tag)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def _rodar_com_prazo(cmd, timeout, env):
+    """(codigo, saida) ou None se nao rodou ou estourou o prazo.
+
+    A saida vai para arquivo, nao para pipe: no Windows o subprocess.run com timeout mata so
+    o git.exe e fica esperando o git-remote-https, que herdou o pipe, sem prazo nenhum."""
+    import tempfile
+    extra = {} if os.name == "nt" else {"start_new_session": True}
+    with tempfile.TemporaryFile() as saida:
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=saida,
+                                 stderr=subprocess.DEVNULL, env=env, **extra)
+        except Exception:
+            return None
+        try:
+            codigo = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "nt":
+                    subprocess.call(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=10)
+                else:
+                    import signal
+                    os.killpg(p.pid, signal.SIGKILL)
+            except Exception:
+                pass
+            try:
+                p.kill()
+            except Exception:
+                pass
+            return None
+        saida.seek(0)
+        return codigo, saida.read().decode("utf-8", "replace")
+
+
+# Consulta so de leitura num repositorio publico: nada pode parar esperando teclado. BatchMode
+# cobre o insteadOf que troca https por ssh; lowSpeed derruba conexao que aceita e trava.
+AMBIENTE_CONSULTA = dict(AMBIENTE_SUB, GIT_SSH_COMMAND="ssh -o BatchMode=yes",
+                         GCM_INTERACTIVE="never")
+
+
+def superpowers_estavel_mais_nova(timeout=10):
+    """Tag estavel mais nova do Superpowers no GitHub, ou None sem resposta. So le."""
+    r = _rodar_com_prazo(["git", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=%d" % timeout,
+                          "ls-remote", "--tags", "--refs",
+                          "https://github.com/obra/superpowers.git"],
+                         timeout, AMBIENTE_CONSULTA)
+    if r is None or r[0] != 0:
+        return None
+    # pre-release (v8.0.0-beta.1) nao casa com o _semver e fica de fora
+    tags = [l.rsplit("refs/tags/", 1)[-1] for l in r[1].splitlines() if "refs/tags/" in l]
+    estaveis = [t for t in tags if _semver(t)]
+    return max(estaveis, key=_semver) if estaveis else None
 
 
 def instalar_superpowers(aplicar):

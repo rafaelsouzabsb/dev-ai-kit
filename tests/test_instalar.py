@@ -353,6 +353,7 @@ class EdicaoNaMaquina(unittest.TestCase):
                  "instalar_dependencias", "instalar_mcp_claude", "ajustar_superpowers",
                  "instalar_plugin_kit", "ajustar_plugin_kit", "dono_do_remoto",
                  "instalar_markitdown", "mcp_codex", "agentes_codex", "markitdown_versao",
+                 "superpowers_estavel_mais_nova",
                  "CLAUDE_JSON",
                  "VENV_MARKITDOWN", "MAQUINA", "LAUNCHAGENTS")
         self.orig = {k: getattr(instalar, k) for k in nomes}
@@ -391,6 +392,8 @@ class EdicaoNaMaquina(unittest.TestCase):
         instalar.mcp_codex = lambda m, aplicar: False
         instalar.agentes_codex = lambda m, aplicar: False
         instalar.markitdown_versao = lambda: None
+        # o doctor consulta o GitHub; teste nenhum sai para a rede
+        instalar.superpowers_estavel_mais_nova = lambda timeout=10: None
         instalar.ajustar_superpowers = lambda m, aplicar, religar=False: False
         instalar.instalar_plugin_kit = lambda m, aplicar: False
         instalar.ajustar_plugin_kit = lambda m, aplicar, religar=False: False

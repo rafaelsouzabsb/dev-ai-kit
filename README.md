@@ -143,7 +143,7 @@ Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que f
 | `--extras=a,b` / `--sem-extras` | Escolhe os [extras](guia/referencia.md#extras) sem a pergunta: só os listados, ou nenhum. |
 | `--testar-mcp` | Testa o Context7 e o MarkItDown falando o protocolo MCP de verdade. |
 | `--doctor` | Confere a máquina item a item, só leitura; sai 1 se houver FALHA. Ver [Doctor](guia/referencia.md#doctor). |
-| `--rede` | Junto com `--doctor` ou `--aplicar`, liga o teste de rede dos MCP (Context7 e MarkItDown). Sem ele, nada sai da máquina. |
+| `--rede` | Junto com `--doctor` ou `--aplicar`, liga o teste de rede dos MCP (Context7 e MarkItDown). Sem ele, só sai da máquina a consulta às versões publicadas do Superpowers (um `git ls-remote` no GitHub, limitado a 10 s). |
 | `--empacotar` | Gera um zip do kit para outra pessoa, sem dado pessoal. |
 | `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público, com a tag do plugin. |
 | `--plugin-local` | Junto com `--aplicar`, instala o plugin `dev-ai-kit` do próprio clone, sem tag, para provar uma mudança antes de publicar. |
@@ -179,7 +179,7 @@ Todo arquivo sobrescrito ganha backup em `~/.claude/backups/dev-ai-setup/<data-h
 
 **O Superpowers e o Playwright ficam em versão fixa.** O Playwright MCP entra como `@playwright/mcp@0.0.86` (`PLAYWRIGHT_VERSAO`), não mais `@latest`. Uma entrada antiga com `@latest` no Claude, no Cursor ou no Copilot não é trocada sozinha (servidor com o mesmo nome fica como está); o `--doctor` a aponta, e para corrigir é remover a entrada e rodar o `--aplicar`.
 
-**O Superpowers fica numa versão fixa** (`SUPERPOWERS_REF` no `instalar.py`, hoje `v7.0.2`), igual no Claude, no Codex, no Cursor e no Copilot. No Cursor, o kit usa clones próprios do Superpowers e do plugin dev-ai-kit, e isso pede desligar uma vez a importação dos plugins do Claude no Cursor ([como](guia/como-funciona.md#cursor-independente-do-claude)). O `--aplicar` leva todas para essa versão. Para atualizar, troque a constante, rode os testes, commite e aplique em cada máquina.
+**O Superpowers fica numa versão fixa** (`SUPERPOWERS_REF` no `instalar.py`, hoje `v7.1.0`), igual no Claude, no Codex, no Cursor e no Copilot. No Cursor, o kit usa clones próprios do Superpowers e do plugin dev-ai-kit, e isso pede desligar uma vez a importação dos plugins do Claude no Cursor ([como](guia/como-funciona.md#cursor-independente-do-claude)). O `--aplicar` leva todas para essa versão. Ela não sobe sozinha, porque o `/demanda` depende das skills do Superpowers e uma versão nova pode mudá-las; o doctor avisa quando sai uma versão estável mais nova. Para atualizar, leia as notas da versão, troque a constante, rode os testes, commite e aplique em cada máquina.
 
 **O plugin `dev-ai-kit` também** (`KIT_PLUGIN_VERSAO`, tag `v<versão>` do repositório público). Mudou o `/demanda`, o `/resumo-sessao` ou o `qa`: suba a constante, registre o que mudou no [RELEASE-NOTES.md](RELEASE-NOTES.md) (sem a entrada da versão nova, os testes falham), rode `--gerar` e os testes, commite, `--publicar` (cria a tag) e `--aplicar` em cada máquina. Sem subir a versão, o `--publicar` recusa, porque a máquina na tag antiga nunca receberia a mudança.
 

@@ -433,7 +433,23 @@ def superpowers(k, m):
             itens.append(conferir("cursor", k.versao_plugin(k.superpowers_cursor_pasta())))
     if k.tem(m, "copilot"):
         itens.append(conferir("copilot", k.versao_plugin(k.superpowers_copilot_pasta())))
+    if itens:
+        itens.append(_versao_nova_do_superpowers(k))
     return itens
+
+
+def _versao_nova_do_superpowers(k):
+    nova = k.superpowers_estavel_mais_nova(timeout=10)
+    if nova is None:
+        return _ok("superpowers", "versao nova",
+                   "nao consultada: GitHub sem resposta ou sem versao estavel")
+    if k._semver(nova) > (k._semver(k.SUPERPOWERS_REF) or ()):
+        return _aviso("superpowers", "versao nova", "%s publicada, o kit fixa %s"
+                      % (nova, k.SUPERPOWERS_REF),
+                      "leia as notas da versao, troque SUPERPOWERS_REF no instalar.py, rode os"
+                      " testes e o --aplicar")
+    return _ok("superpowers", "versao nova", "nenhuma estavel acima de %s (a mais nova e %s)"
+               % (k.SUPERPOWERS_REF, nova))
 
 
 def plugin(k, m):

@@ -142,7 +142,7 @@ python instalar.py --doctor
 | `base` | Python (3.9 ou mais novo), git, `maquina.json` e o estado do kit |
 | `instalacao` | cada arquivo do kit na máquina contra o repositório: ausente, desatualizado ou editado na máquina |
 | `clis` | Claude, Codex, Cursor e Copilot detectados, e `claude` duplicado de outra instalação |
-| `superpowers` | versão instalada em cada ferramenta contra a fixa |
+| `superpowers` | versão instalada em cada ferramenta contra a fixa; aviso quando o GitHub tem uma versão estável mais nova que a fixa (sem acesso ao GitHub, não consulta) |
 | `mcp` | Playwright, Context7 e MarkItDown em cada ferramenta; Playwright em `@latest` ou em outra versão é `AVISO`; o MarkItDown é testado com limite de 15 s |
 | `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 4 partes do `SessionStart` juntas contra o texto inteiro |
 | `guarda` | uma pergunta e um silêncio de verdade, pelo pipe do hook |
@@ -151,7 +151,7 @@ python instalar.py --doctor
 
 A última linha resume, por exemplo `doctor: 45 ok, 6 aviso(s), 0 falha(s)`. A saída é 1 se houver `FALHA` e 0 só com `AVISO`.
 
-Nada sai da máquina por padrão. Com `--rede`, o grupo `mcp` também fala o protocolo MCP com o Context7 e converte um arquivo no MarkItDown:
+Por padrão, só sai da máquina a consulta às versões publicadas do Superpowers: um `git ls-remote` no GitHub, limitado a 10 s, sem pedir credencial; sem resposta, o item fica OK como não consultado. Com `--rede`, o grupo `mcp` também fala o protocolo MCP com o Context7 e converte um arquivo no MarkItDown:
 
 ```bash
 python instalar.py --doctor --rede
