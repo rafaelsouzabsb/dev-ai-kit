@@ -883,8 +883,12 @@ class RevisaoDaTarefa3(Estacoes):
             self.assertTrue(avaliar.called, modulo.__name__)
 
     def test_disparo_registra_o_breakaway(self):
-        with mock.patch.object(stop.subprocess, "Popen"):
-            stop.disparar_envio(self.a, {"remoto_cofre": "x"})
+        with mock.patch.object(stop.subprocess, "Popen") as popen:
+            self.assertTrue(stop.disparar_envio(self.a, {"remoto_cofre": "x"}))
+        if os.name != "nt":
+            # Sem Job do Windows: a sessao nova ja solta o envio do host.
+            self.assertTrue(popen.call_args[1]["start_new_session"])
+            return
         with io.open(os.path.join(sc_common.STATE_DIR, "envio-disparo.json"),
                      encoding="utf-8") as f:
             self.assertIn("breakaway", json.load(f))

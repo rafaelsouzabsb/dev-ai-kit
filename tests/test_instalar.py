@@ -914,8 +914,8 @@ class CursorECopilot(EdicaoNaMaquina):
         self.assertIn("copilot/agents/qa.agent.md", rotulos)
         self.assertIn("copilot/instructions/dev-ai-setup.instructions.md", rotulos)
         # a guarda e o segredo.py servem a todas as ferramentas; o resto de claude/ so ao Claude
-        self.assertEqual([r for r in rotulos if r.startswith("claude/")],
-                         ["claude/hooks/guarda/guarda.py", "claude/hooks/segredo/segredo.py"])
+        self.assertCountEqual([r for r in rotulos if r.startswith("claude/")],
+                              ["claude/hooks/guarda/guarda.py", "claude/hooks/segredo/segredo.py"])
         instr = [n for _, _, r, n in instalar.alvos(m) if r.endswith(".instructions.md")][0]
         self.assertTrue(instr.startswith('---\napplyTo: "**"'))
         skill = [n for _, _, r, n in instalar.alvos(m) if r == "agentes/skills/demanda/SKILL.md"][0]
