@@ -715,7 +715,7 @@ def clientes_finais_desconhecidos(notas, cfg, mapa):
 # O Claude Code corta cada additionalContext em 10.000 caracteres e, acima disso, entrega
 # ao modelo so um preview de 2.000. O teto vale por hook, entao o instalador registra
 # PARTES entradas deste script, cada uma com --parte k, e cada uma devolve um pedaco.
-PARTES = 4
+PARTES = 6
 TAMANHO_PARTE = 9500
 CABECALHO_PARTE = u"[segundo-cerebro: parte %d de %d]\n"
 
@@ -799,6 +799,19 @@ def encaixar(categorias, orcamento):
         if perda:
             reduzidas.append(nome + (u" (titulos omitidos)" if perda == 2 else u""))
     return u"".join(textos), reduzidas
+
+
+# A vitrine so lista titulos de outros clientes, que a sessao nao deve usar: quando falta
+# espaco, ela encolhe ate o piso antes de os indices do cliente perderem resumo.
+PISO_ROSTER = 1000
+CORTE_ROSTER = u"\n  [... roster truncado ...]\n"
+
+
+def vitrine(bloco, teto, sobra):
+    limite = max(min(teto, sobra), min(teto, PISO_ROSTER))
+    if len(bloco) <= limite:
+        return bloco
+    return bloco[:max(0, limite - len(CORTE_ROSTER))] + CORTE_ROSTER
 
 
 def contexto(data):
@@ -925,7 +938,7 @@ def contexto(data):
                         + u" [...abra a nota]"
                 so_titulo = u"- %s [[%s]]" % (rotulo(info), titulo)
                 grau = afinidade(info, familias_repo)
-                completa = so_titulo if grau == 2 else u"- %-14s %s" % (rotulo(info), resto)
+                completa = so_titulo if grau == 2 else u"- %s %s" % (rotulo(info), resto)
                 entradas.append((grau, len(entradas), completa, so_titulo))
             else:
                 dono = (info["clientes"] or ["?"])[0] if info else "?"
@@ -944,7 +957,7 @@ def contexto(data):
         if mantidas:
             categorias.append((categoria, mantidas, titulos))
 
-    bloco_roster = u""
+    bloco_roster_inteiro = u""
     if roster:
         linhas = [
             u"\n\n===== OUTROS CLIENTES — VITRINE, NAO FONTE =====\n"
@@ -958,10 +971,7 @@ def contexto(data):
             linhas.append(u"\n[%s]\n" % dono)
             for t in sorted(set(por_cliente[dono])):
                 linhas.append(u"  - [[%s]]\n" % t)
-        bloco = u"".join(linhas)
-        if len(bloco) > teto_roster:
-            bloco = bloco[:teto_roster] + u"\n  [... roster truncado ...]\n"
-        bloco_roster = bloco
+        bloco_roster_inteiro = u"".join(linhas)
 
     # --- verificacao de integridade: falha silenciosa e o pior tipo ---
     orfas = sorted(t for t in notas if t not in indexadas)
@@ -1057,9 +1067,10 @@ def contexto(data):
                 % u", ".join(nomes))
 
     pior_aviso = aviso_reduzidas([c[0] + u" (titulos omitidos)" for c in categorias])
-    indices, reduzidas = encaixar(
-        categorias, orcamento_indices(cfg) - usado - len(bloco_roster)
-        - len(bloco_integridade) - len(pior_aviso))
+    livre = orcamento_indices(cfg) - usado - len(bloco_integridade) - len(pior_aviso)
+    pedido = sum(len(u"\n\n--- %s ---\n" % n) + len(u"\n".join(l)) for n, l, _ in categorias)
+    bloco_roster = vitrine(bloco_roster_inteiro, teto_roster, livre - pedido)
+    indices, reduzidas = encaixar(categorias, livre - len(bloco_roster))
     partes.append(indices)
     partes.append(bloco_roster)
     if reduzidas:

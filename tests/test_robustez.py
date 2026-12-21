@@ -889,7 +889,16 @@ class OrcamentoDosIndices(unittest.TestCase):
         self.assertEqual(session_start.orcamento_indices({"max_chars_indices": 24000}), esperado)
         self.assertEqual(session_start.orcamento_indices({"max_chars_indices": 15000}), 15000)
 
-    def test_contexto_com_cofre_grande_cabe_em_quatro_partes(self):
+    def test_vitrine_encolhe_antes_dos_indices(self):
+        bloco = u"x" * 5000
+        corte = session_start.CORTE_ROSTER
+        self.assertEqual(session_start.vitrine(bloco, 4000, 9000), bloco[:4000 - len(corte)] + corte)
+        self.assertEqual(len(session_start.vitrine(bloco, 4000, 2500)), 2500)
+        self.assertEqual(len(session_start.vitrine(bloco, 4000, -300)), session_start.PISO_ROSTER)
+        self.assertEqual(len(session_start.vitrine(bloco, 600, -300)), 600)
+        self.assertEqual(session_start.vitrine(u"curto", 4000, -300), u"curto")
+
+    def test_contexto_com_cofre_grande_cabe_nas_partes(self):
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         cofre = os.path.join(tmp, "cofre")

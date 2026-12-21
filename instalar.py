@@ -785,7 +785,7 @@ def cmd_python(caminho):
             'command -v python3 2>/dev/null || command -v py 2>/dev/null); "$PY" "%s"' % (py, p))
 
 
-PARTES_SESSION_START = 4
+PARTES_SESSION_START = 6
 
 
 def regras_cofre(cofre):

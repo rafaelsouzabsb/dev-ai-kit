@@ -154,7 +154,7 @@ python instalar.py --doctor
 | `clis` | Claude, Codex, Cursor e Copilot detectados, e `claude` duplicado de outra instalação |
 | `superpowers` | versão instalada em cada ferramenta contra a fixa; aviso quando o GitHub tem uma versão estável mais nova que a fixa (sem acesso ao GitHub, não consulta) |
 | `mcp` | Playwright, Context7 e MarkItDown em cada ferramenta; Playwright em `@latest` ou em outra versão é `AVISO`; o MarkItDown é testado com limite de 15 s |
-| `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 4 partes do `SessionStart` juntas contra o texto inteiro |
+| `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 6 partes do `SessionStart` juntas contra o texto inteiro |
 | `guarda` | uma pergunta e um silêncio de verdade, pelo pipe do hook |
 | `cofre` | repositório git (cofre dentro de outro repositório é `FALHA`), `user.email`, trava velha do git, `_SISTEMA` ainda versionado e pastas fora das categorias. Com `--remoto-cofre`: versão do git, `origin`, branch, o que falta enviar, última sincronização e pendências, sem consultar o remoto. Com `--espelho-cofre`: hooks, acesso à pasta e cada branch em dia |
 | `extras` | cada extra instalado na versão do manifesto, o Node e o pacote do REA, e a tarefa da curadoria |
