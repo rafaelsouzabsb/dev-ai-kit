@@ -607,8 +607,8 @@ def _foto_arvore(raiz):
     return fotos
 
 
-class HooksDoctor(base.EdicaoNaMaquina):
-    """Hooks, guarda e cofre com os scripts reais do repo instalados na pasta da fixture."""
+class ComHooksInstalados:
+    """Scripts reais do repo instalados na pasta da fixture, e um cofre com git."""
 
     def setUp(self):
         super().setUp()
@@ -629,6 +629,10 @@ class HooksDoctor(base.EdicaoNaMaquina):
                   "desligadas": set(), "forcar": False, "sim": False}
         _, settings = instalar.settings_mesclado(self.mh)
         instalar.gravar(instalar.SETTINGS, json.dumps(settings))
+
+
+class HooksDoctor(ComHooksInstalados, base.EdicaoNaMaquina):
+    """Hooks, guarda e cofre com os scripts reais."""
 
     def settings_com(self, script, corpo):
         instalar.gravar(os.path.join(instalar.HOOKDIR, script), corpo)
@@ -864,6 +868,203 @@ class HooksDoctor(base.EdicaoNaMaquina):
         os.utime(lock, (velho, velho))
         self.assertEqual([i.nivel for i in achar(doctor.cofre(self.k, self.mh), "cofre", "index.lock")],
                          ["AVISO"])
+
+
+class SincronizacaoDoctor(ComHooksInstalados, base.EdicaoNaMaquina):
+    """Cofre ligado a um repositorio e a um espelho de verdade, em pasta temporaria."""
+
+    def setUp(self):
+        super().setUp()
+        self.remoto = os.path.join(self.tmp, "remoto.git")
+        self.espelho = os.path.join(self.tmp, "espelho.git").replace("\\", "/")
+        for d in (self.remoto, self.espelho):
+            subprocess.check_call(["git", "init", "-q", "--bare", "-b", "main", d])
+        self.commit("primeira")
+        self.git("remote", "add", "origin", self.remoto)
+        self.git("push", "-q", "origin", "main")
+        self.config(remoto_cofre=self.remoto)
+        self.estado()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.cofre] + list(args), check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, nome):
+        instalar.gravar(os.path.join(self.cofre, "06 - APRENDIZADOS", nome + ".md"), "x\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", nome)
+
+    def config(self, **chaves):
+        cfg = dict(instalar.CONFIG_PADRAO, vault=self.cofre, clientes={}, **chaves)
+        instalar.gravar(instalar.CONFIG, json.dumps(cfg))
+
+    def estado(self, **chaves):
+        base_ = {"ultimo_ok": time.strftime("%Y-%m-%d %H:%M:%S"), "motivo": "em-dia"}
+        instalar.gravar(os.path.join(instalar.HOOKDIR, "state", "sincronizacao.json"),
+                        json.dumps(dict(base_, **chaves)))
+
+    def item(self, nome):
+        achados = achar(doctor.cofre(self.k, self.mh), "cofre", nome)
+        return achados[0] if achados else None
+
+    def test_tudo_em_dia_e_ok_e_nao_grava(self):
+        self.ligar_espelho()
+        antes = _foto_arvore(self.tmp)
+        itens = doctor.cofre(self.k, self.mh)
+        self.assertEqual(_foto_arvore(self.tmp), antes)
+        self.assertEqual([i for i in itens if i.nivel != "OK"], [])
+        for nome in ("versao do git", "origin", "branch", "envio", "sincronizacao", "espelho"):
+            self.assertTrue(achar(itens, "cofre", nome, "OK"), nome)
+
+    def test_sem_as_chaves_nada_novo_aparece(self):
+        self.config()
+        nomes = {i.nome for i in doctor.cofre(self.k, self.mh)}
+        self.assertEqual(nomes, {"git", "user.email", "index.lock", "categorias"})
+
+    def test_git_antigo_e_falha(self):
+        real = doctor._exec
+
+        def velho(k, cmd, *a):
+            if cmd == ["git", "--version"]:
+                return doctor.Resultado(0, "git version 2.37.1.windows.1", False, None)
+            return real(k, cmd, *a)
+        with mock.patch.object(doctor, "_exec", velho):
+            self.assertEqual(self.item("versao do git").nivel, "FALHA")
+
+    def test_origin_ausente_ou_diferente_e_falha(self):
+        self.git("remote", "set-url", "origin", os.path.join(self.tmp, "outro.git"))
+        self.assertEqual(self.item("origin").nivel, "FALHA")
+        self.git("remote", "remove", "origin")
+        self.assertEqual(self.item("origin").nivel, "FALHA")
+        self.assertIn("--aplicar", self.item("origin").correcao)
+
+    def test_fora_da_main_e_aviso(self):
+        self.git("switch", "-q", "-c", "outra")
+        i = self.item("branch")
+        self.assertEqual(i.nivel, "AVISO")
+        self.assertIn("outra", i.detalhe)
+
+    def test_commit_a_enviar_aparece_no_detalhe(self):
+        self.commit("segunda")
+        self.assertIn("1 a enviar", self.item("envio").detalhe)
+
+    def test_nada_enviado_ainda_e_aviso(self):
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assertEqual(self.item("envio").nivel, "AVISO")
+
+    def test_nunca_sincronizou_e_aviso(self):
+        os.remove(os.path.join(instalar.HOOKDIR, "state", "sincronizacao.json"))
+        self.assertEqual(self.item("sincronizacao").nivel, "AVISO")
+
+    def test_pendencias_do_estado_viram_aviso_com_o_comando_instalado(self):
+        self.estado(motivo="credencial", conflito=["a.md"], marcador=["m.md"],
+                    credencial=[{"commit": "abc", "arquivo": "x.md", "linha": 1, "tipo": "JWT"}])
+        avisos = achar(doctor.cofre(self.k, self.mh), "cofre", "sincronizacao", "AVISO")
+        self.assertEqual([i.detalhe for i in avisos],
+                         ["CONFLITO", "CREDENCIAL", "MARCADOR DE CONFLITO"])
+        script = os.path.join(instalar.HOOKDIR, "sincronizar.py")
+        self.assertIn('python "%s" --liberar abc' % script, avisos[1].correcao)
+
+    def test_envio_preso_ao_app_e_dito_no_detalhe(self):
+        arq = os.path.join(instalar.HOOKDIR, "state", "envio-disparo.json")
+        instalar.gravar(arq, json.dumps({"breakaway": False, "quando": "x"}))
+        self.assertIn("fechar o app", self.item("sincronizacao").detalhe)
+        instalar.gravar(arq, json.dumps({"breakaway": True, "quando": "x"}))
+        self.assertNotIn("fechar o app", self.item("sincronizacao").detalhe)
+
+    def ligar_espelho(self):
+        self.config(remoto_cofre=self.remoto, espelho_cofre=self.espelho)
+        self.git("remote", "add", "backup", self.espelho)
+        self.git("push", "-q", "backup", "refs/heads/*:refs/heads/*")
+        instalar.gravar(os.path.join(self.cofre, ".git", "hooks", "post-commit"),
+                        instalar.cofre_remoto.HOOK_ESPELHO)
+        instalar.gravar(os.path.join(self.cofre, ".git", "hooks", "post-merge"),
+                        instalar.cofre_remoto.HOOK_ESPELHO)
+
+    def test_espelho_sem_hook_e_falha(self):
+        self.ligar_espelho()
+        os.remove(os.path.join(self.cofre, ".git", "hooks", "post-commit"))
+        i = self.item("espelho")
+        self.assertEqual(i.nivel, "FALHA")
+        self.assertIn("--espelho-cofre", i.correcao)
+
+    def test_espelho_fora_do_ar_e_aviso(self):
+        self.ligar_espelho()
+        shutil.rmtree(self.espelho, onerror=doctor._liberar)
+        self.assertEqual(self.item("espelho").nivel, "AVISO")
+
+    def test_espelho_atrasado_mostra_o_ultimo_erro(self):
+        self.ligar_espelho()
+        os.remove(os.path.join(self.cofre, ".git", "hooks", "post-commit"))
+        self.commit("segunda")
+        instalar.gravar(os.path.join(self.cofre, ".git", "hooks", "post-commit"),
+                        instalar.cofre_remoto.HOOK_ESPELHO)
+        instalar.gravar(os.path.join(self.cofre, ".git", "backup-erro.log"),
+                        "2026-01-01 10:00:00 antigo\n2026-01-02 10:00:00 disco cheio\n")
+        i = self.item("espelho")
+        self.assertEqual(i.nivel, "AVISO")
+        self.assertIn("1 commit", i.detalhe)
+        self.assertIn("disco cheio", i.detalhe)
+        self.assertNotIn("antigo", i.detalhe)
+
+    def test_espelho_sem_uma_branch_nao_esta_em_dia(self):
+        self.ligar_espelho()
+        self.git("branch", "historico")
+        i = self.item("espelho")
+        self.assertEqual(i.nivel, "AVISO")
+        self.assertIn("historico", i.detalhe)
+
+    def test_tag_com_o_nome_da_branch_nao_atrasa_o_espelho(self):
+        self.git("branch", "historico")
+        self.ligar_espelho()
+        self.git("tag", "historico")
+        self.assertEqual(self.item("espelho").nivel, "OK")
+
+    def test_espelho_com_outro_historico_nao_sugere_push(self):
+        self.ligar_espelho()
+        self.git("commit", "-q", "--amend", "-m", "outro historico")
+        i = self.item("espelho")
+        self.assertEqual(i.nivel, "AVISO")
+        self.assertNotIn("push", i.correcao)
+
+    def test_espelho_a_frente_do_cofre_e_aviso(self):
+        self.commit("a mais")
+        self.ligar_espelho()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.assertEqual(self.item("espelho").nivel, "AVISO")
+
+    def test_merge_e_conferido_na_hora(self):
+        self.estado(motivo="merge-pendente")
+        self.assertEqual(self.item("sincronizacao").nivel, "OK")
+        self.estado()
+        instalar.gravar(os.path.join(self.cofre, ".git", "MERGE_HEAD"), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.item("sincronizacao").detalhe, "PARADA")
+
+    def test_rebase_parado_nao_manda_trocar_de_branch(self):
+        os.makedirs(os.path.join(self.cofre, ".git", "rebase-merge"))
+        instalar.gravar(os.path.join(self.cofre, ".git", "HEAD"), self.git("rev-parse", "HEAD"))
+        self.assertIsNone(self.item("branch"))
+        self.assertEqual(self.item("sincronizacao").detalhe, "PARADA")
+
+    def test_sistema_ainda_versionado_e_aviso(self):
+        instalar.gravar(os.path.join(self.cofre, "_SISTEMA", "x.md"), "x\n")
+        self.git("add", "-f", "_SISTEMA/x.md")
+        self.git("commit", "-q", "-m", "s")
+        self.assertEqual(self.item("_SISTEMA").nivel, "AVISO")
+
+    def test_sistema_editado_no_cofre_ja_aparece_como_editado_na_maquina(self):
+        _mudo(instalar.aplicar, dict(self.mh, cfg=instalar.ler_json(instalar.CONFIG)))
+        alvo = os.path.join(self.cofre, "_SISTEMA", "PROTOCOLO.md")
+        instalar.gravar(alvo, instalar.ler(alvo) + "\neditado\n")
+        a = achar(doctor.instalacao(self.k, self.mh), "instalacao", "editado")
+        self.assertIn("cofre/_SISTEMA/PROTOCOLO.md", a[0].detalhe)
+
+    def test_hooks_do_doctor_rodam_sem_sincronizar(self):
+        self.config(remoto_cofre=self.remoto, espelho_cofre=self.espelho)
+        with doctor._casa_temporaria(self.k, self.mh) as (casa, hooks, cwd, transcript, env):
+            cfg = instalar.ler_json(os.path.join(hooks, "segundo-cerebro", "config.json"))
+        self.assertNotIn("remoto_cofre", cfg)
+        self.assertNotIn("espelho_cofre", cfg)
 
 
 class OpcoesDoctor(unittest.TestCase):

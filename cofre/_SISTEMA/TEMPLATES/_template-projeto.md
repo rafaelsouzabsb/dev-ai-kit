@@ -4,6 +4,9 @@ escopo: projeto
 cliente: [<{{CLIENTES_CURTO}}>]
 # cliente_final: [nome]   # opcional: só fato de um cliente final da contratante
 status: ativo            # ativo | pausado | concluido | arquivado
+# projetos: nome da pasta e do repositório (o do `origin`); é por eles que a nota aparece na sessão do projeto, em qualquer máquina
+projetos: [<nome-da-pasta>, <nome-do-repositorio>]
+# caminho: só vale na máquina em que a nota foi escrita
 caminho: <D:\...>
 # repos: {nome-nas-notas: D:\...\pasta, ...}   # opcional: quando `projetos:` das notas não é o nome da pasta (curadoria)
 stack: [<dotnet|angular|...>]

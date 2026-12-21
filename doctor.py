@@ -783,6 +783,9 @@ def _casa_temporaria(k, m, com_cofre=True):
             except ValueError:
                 cfg = dict(k.CONFIG_PADRAO)
             cfg["vault"] = cofre
+            # A copia roda sem rede e sem o repositorio de verdade ao alcance.
+            cfg.pop("remoto_cofre", None)
+            cfg.pop("espelho_cofre", None)
             k.gravar(os.path.join(hooks, os.path.basename(k.HOOKDIR), "config.json"),
                      json.dumps(cfg, ensure_ascii=False))
         cwd = os.path.join(casa, "projeto")
@@ -947,6 +950,116 @@ def guarda(k, m):
     return itens
 
 
+def _sincronizacao(k, caminho, remoto):
+    """Pelo que esta gravado na maquina: nada aqui consulta o remoto."""
+    itens = []
+    sc_common, sincronizar = k.cofre_remoto._hooks(k)
+    r = _exec(k, ["git", "--version"])
+    v = re.search(r"(\d+)\.(\d+)", r.saida)
+    if v and (int(v.group(1)), int(v.group(2))) >= k.cofre_remoto.GIT_MINIMO:
+        itens.append(_ok("cofre", "versao do git", v.group(0)))
+    else:
+        itens.append(_falha("cofre", "versao do git", v.group(0) if v else _problema(r),
+                            "a sincronizacao precisa do git %d.%d ou mais novo" % k.cofre_remoto.GIT_MINIMO))
+    if sincronizar._mesmo_remoto(k.cofre_remoto._url(k, caminho, "origin"), remoto):
+        itens.append(_ok("cofre", "origin", "igual ao remoto_cofre"))
+    else:
+        itens.append(_falha("cofre", "origin", "ausente ou diferente do remoto_cofre: nada sobe nem desce",
+                            "rode " + _aplicar_cmd(k)))
+    pendente = sc_common.operacao_pendente(caminho)
+    ramo = _exec(k, ["git", "-C", caminho, "symbolic-ref", "-q", "--short", "HEAD"]).saida
+    if pendente == "rebase":
+        pass  # sem branch enquanto dura; trocar agora perderia o rebase, que sai como PARADA
+    elif ramo == "main":
+        itens.append(_ok("cofre", "branch", "main"))
+    else:
+        itens.append(_aviso("cofre", "branch", "em %s, e so a main sincroniza" % (ramo or "nenhuma branch"),
+                            'confira por que saiu dela e rode: git -C "%s" switch main' % caminho))
+    r = _exec(k, ["git", "-C", caminho, "rev-list", "--left-right", "--count",
+                  "refs/remotes/origin/main...refs/heads/main"])
+    if r.rc == 0:
+        atras, a_frente = r.saida.split()
+        itens.append(_ok("cofre", "envio", "%s a enviar, %s a receber, pela ultima consulta ao remoto"
+                         % (a_frente, atras)))
+    else:
+        itens.append(_aviso("cofre", "envio", "nada foi enviado nem recebido ainda",
+                            "o envio sai no fim da proxima resposta de uma sessao"))
+    return itens + _estado_da_sincronizacao(k, caminho, sc_common, sincronizar, pendente)
+
+
+def _estado_da_sincronizacao(k, caminho, sc_common, sincronizar, pendente):
+    antes, sc_common.STATE_DIR = sc_common.STATE_DIR, os.path.join(k.HOOKDIR, "state")
+    try:
+        estado = sincronizar.ler_estado()
+    finally:
+        sc_common.STATE_DIR = antes
+    # Conferidos agora mesmo; o estado pode ser antigo.
+    if pendente:
+        estado["motivo"] = pendente + "-pendente"
+    elif estado["motivo"] in ("fora-da-main", "origin-diferente", "merge-pendente", "rebase-pendente"):
+        estado["motivo"] = None
+    pendencias = sincronizar.pendencias(estado, caminho,
+                                        script=os.path.join(k.HOOKDIR, "sincronizar.py"))
+    if pendencias:
+        return [_aviso("cofre", "sincronizacao", *p.split(": ", 1)) for p in pendencias]
+    if not estado["ultimo_ok"]:
+        return [_aviso("cofre", "sincronizacao", "ainda nao aconteceu nesta maquina",
+                       "abra uma sessao nova; se repetir, veja o erro.log em " +
+                       os.path.join(k.HOOKDIR, "state"))]
+    try:
+        disparo = k.ler_json(os.path.join(k.HOOKDIR, "state", "envio-disparo.json"), {})
+    except ValueError:
+        disparo = {}
+    preso = ("; o envio pode parar ao fechar o app, e sai na sessao seguinte"
+             if disparo.get("breakaway") is False else "")
+    return [_ok("cofre", "sincronizacao", "ultima em %s%s" % (estado["ultimo_ok"], preso))]
+
+
+def _espelho(k, caminho, pasta_git, pasta):
+    if not k.cofre_remoto.espelho_em_dia(k, caminho, pasta):
+        return _falha("cofre", "espelho", "sem o remoto backup ou sem os hooks post-commit e post-merge que enviam",
+                      "rode %s --espelho-cofre=\"%s\"" % (_aplicar_cmd(k), pasta))
+    if not os.path.isdir(pasta):
+        return _aviso("cofre", "espelho", "%s nao esta acessivel" % pasta,
+                      "ligue o disco; o commit seguinte envia o que faltou")
+
+    def branches(repo):
+        rc, saida, erro = k._git_cofre(repo, "for-each-ref", "--format=%(objectname) %(refname)",
+                                       "refs/heads")
+        if rc:
+            raise RuntimeError(erro.strip()[:200])
+        return {nome[len("refs/heads/"):]: sha
+                for sha, nome in (l.split(" ", 1) for l in saida.splitlines())}
+    try:
+        aqui, la = branches(caminho), branches(pasta)
+    except RuntimeError as e:
+        return _aviso("cofre", "espelho", "nao deu para ler as branches: %s" % e,
+                      "confira a pasta %s" % pasta)
+    atrasadas = sorted(n for n in aqui if la.get(n) != aqui[n])
+    if not atrasadas:
+        return _ok("cofre", "espelho", "em dia em " + pasta)
+    divergentes = [n for n in atrasadas if n in la and k._git_cofre(
+        caminho, "merge-base", "--is-ancestor", la[n], aqui[n])[0]]
+    if divergentes:
+        return _aviso("cofre", "espelho", "tem commits que o cofre nao tem em " + ", ".join(divergentes),
+                      "o envio comum sera recusado; antes de forcar, decida com quem usa o cofre se "
+                      "esses commits podem sair do espelho")
+    detalhe = "sem a branch " + ", ".join(n for n in atrasadas if n not in la)
+    if "main" in atrasadas and "main" in la:
+        detalhe = "%s commit(s) atras" % k._git_cofre(
+            caminho, "rev-list", "--count", la["main"] + ".." + aqui["main"])[1].strip()
+    elif all(n in la for n in atrasadas):
+        detalhe = "atrasado em " + ", ".join(atrasadas)
+    try:
+        with open(os.path.join(pasta_git, "backup-erro.log"), encoding="utf-8", errors="replace") as f:
+            linhas = [l.strip() for l in f if l.strip()]
+        detalhe += "; ultimo erro: " + linhas[-1][:200] if linhas else ""
+    except OSError:
+        pass
+    return _aviso("cofre", "espelho", detalhe,
+                  'rode: git -C "%s" push backup "refs/heads/*:refs/heads/*"' % caminho)
+
+
 def cofre(k, m):
     caminho = m.get("cofre")
     if not m.get("sc") or not caminho:
@@ -978,6 +1091,18 @@ def cofre(k, m):
                                 "sem nenhum git rodando, apague %s" % lock))
         else:
             itens.append(_ok("cofre", "index.lock", "sem trava velha"))
+        rc, versionados, _ = k._git_cofre(caminho, "ls-files", "--", "_SISTEMA")
+        if rc == 0 and versionados.strip():
+            itens.append(_aviso("cofre", "_SISTEMA", "ainda versionado no cofre: cada estacao tem o seu",
+                                "rode " + _aplicar_cmd(k)))
+        try:
+            cfg = k.ler_json(k.CONFIG)
+        except ValueError:  # o grupo instalacao ja acusa o JSON invalido
+            cfg = {}
+        if cfg.get("remoto_cofre"):
+            itens += _sincronizacao(k, caminho, cfg["remoto_cofre"])
+        if cfg.get("espelho_cofre"):
+            itens.append(_espelho(k, caminho, os.path.join(caminho, pasta_git), cfg["espelho_cofre"]))
     canonicas = {nome for nome, _, _ in k.CATEGORIAS} | {"_SISTEMA"}
     fora = sorted(d for d in os.listdir(caminho) if os.path.isdir(os.path.join(caminho, d))
                   and d not in canonicas and not d.startswith("."))

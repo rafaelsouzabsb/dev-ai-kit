@@ -199,6 +199,19 @@ git -C "{{COFRE}}" diff HEAD~1        # o que a última sessão escreveu
 `.obsidian/` é versionado de propósito (snippet de cores, appearance, grupos do
 grafo) — só `workspace.json` fica de fora, porque muda a cada abertura.
 
+### Cofre em mais de uma estação
+Só vale quando o `config.json` tem `remoto_cofre`: o início da sessão puxa o que as outras
+estações gravaram e o fim de cada resposta envia. Nada a fazer à mão. Para o agente:
+
+- **Aviso `SINCRONIZACAO DO COFRE` no início da sessão:** conte ao usuário no começo da
+  resposta e siga os comandos do aviso com ele. Conflito é ele quem decide.
+- **Nunca grave senha, token ou chave em nota.** O detector do envio só conhece os
+  formatos comuns, e o commit barrado para a sincronização inteira.
+- **Fato de uma máquina** (caminho, programa instalado, porta) leva o nome da estação no
+  texto: "nesta máquina" não diz qual é quando a nota chega à outra.
+- **O `_SISTEMA` não sincroniza.** Edição feita aqui só chega às outras estações pelo
+  `--coletar` do `dev-ai-setup`.
+
 ### Medir se o cofre vale o custo
 ```bash
 python ~/.claude/hooks/segundo-cerebro/metrica.py

@@ -87,6 +87,18 @@ PERGUNTA = [
     ("PowerShell", "certutil -dump .\\certs\\api.p12"),
     ("PowerShell", r'Get-Content "$env:APPDATA\Microsoft\UserSecrets\abc-123\secrets.json"'),
     ("Bash", "cat ~/.microsoft/usersecrets/abc/secrets.json"),
+    ("Bash", "cat ~/.dev-ai-setup/segredos/API_TOKEN.json"),
+    ("PowerShell", r'Import-Clixml "$HOME\.dev-ai-setup\segredos\x.xml"'),
+    ("PowerShell", r"cd ~\.dev-ai-setup; Get-Content segredos\API_TOKEN.json"),
+    ("PowerShell", r"Get-ChildItem $HOME\.DEV-AI-SETUP -Recurse | Get-Content"),
+    ("PowerShell", "Get-Secret -Name API_TOKEN -AsPlainText"),
+    ("PowerShell", r"Microsoft.PowerShell.SecretManagement\Get-Secret x"),
+    ("Bash", "op read op://cofre/item/campo"),
+    ("Bash", "TOKEN=$(op --account x read op://a/b/c)"),
+    ("PowerShell", "op.exe read op://a/b/c"),
+    ("PowerShell", "python segredo.py usar $nome -- cmd /c ver"),
+    ("Bash", 'python "$HOME/.claude/hooks/segredo/segredo.py" usar "$n" -- ls'),
+    ("Bash", "python segredo.py apagar API_TOKEN"),
 ]
 
 PASSA = [
@@ -135,6 +147,15 @@ PASSA = [
     ("Bash", "cat appsettings.Development.json"),
     ("Bash", "cat secrets.json.example"),
     ("Bash", "dotnet dev-certs https --trust"),
+    ("PowerShell", 'python "$HOME/.claude/hooks/segredo/segredo.py" listar'),
+    ("Bash", "python segredo.py usar NAO_EXISTE_ZZ -- ls"),
+    ("Bash", "python -m unittest tests.test_segredo"),
+    ("Bash", "cat ~/.claude/dev-ai-setup.json"),
+    ("Bash", "cd D:/projetos/dev-ai-setup && ls"),
+    ("PowerShell", r"Import-Clixml .\dados.xml"),
+    ("PowerShell", "Get-SecretInfo"),
+    ("Bash", "op run -- npm test"),
+    ("Bash", "echo stop reading"),
 ]
 
 
@@ -197,6 +218,79 @@ class Pipe(unittest.TestCase):
     def test_saida_em_ascii(self):
         _, saida = pipe(chamada("Bash", command="git reset --hard"))
         saida.encode("ascii")
+
+
+class Segredos(unittest.TestCase):
+    """Uso de segredo guardado, com a casa do usuario trocada por uma temporaria."""
+    LER = "C:\\Users\\x\\.dev-ai-setup\\segredos\\API_TOKEN.json"
+
+    def setUp(self):
+        self.casa = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.casa, True)
+        pasta = os.path.join(self.casa, ".dev-ai-setup", "segredos")
+        os.makedirs(pasta)
+        for nome, texto in (("TESTE", '{"producao": false, "dado": ""}'),
+                            ("LOJA", '{"producao": true, "dado": ""}'),
+                            ("SEM_MARCA", "{}"), ("QUEBRADO", "{quebrado")):
+            with open(os.path.join(pasta, nome + ".json"), "w") as f:
+                f.write(texto)
+
+    def decidir(self, entrada, ferramenta="claude"):
+        env = dict(os.environ, USERPROFILE=self.casa, HOME=self.casa)
+        r = subprocess.run([sys.executable, SCRIPT, "--ferramenta", ferramenta], env=env,
+                           input=json.dumps(entrada).encode("utf-8"), capture_output=True,
+                           timeout=30)
+        self.assertEqual(r.returncode, 0)
+        return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def test_pergunta_so_no_de_producao(self):
+        base = 'python "$HOME/.claude/hooks/segredo/segredo.py" usar %s -- curl x'
+        for nome, pergunta in (("TESTE", False), ("'TESTE'", False), ("LOJA", True),
+                               ('"LOJA"', True), ("SEM_MARCA", True), ("QUEBRADO", True)):
+            with self.subTest(nome=nome):
+                saida = self.decidir(chamada("Bash", command=base % nome))
+                self.assertEqual(bool(saida), pergunta, saida)
+        dois = (base % "TESTE") + " && " + (base % "LOJA")
+        self.assertTrue(self.decidir(chamada("Bash", command=dois)))
+
+    def test_segredo_de_teste_nao_libera_o_comando_de_risco(self):
+        self.assertTrue(self.decidir(chamada(
+            "Bash", command="python segredo.py usar TESTE -- git push --force")))
+
+    def test_leitura_direta_no_claude(self):
+        self.assertTrue(self.decidir(chamada("Read", file_path=self.LER)))
+        self.assertTrue(self.decidir(chamada("Grep", pattern="x", path="/home/x/.dev-ai-setup")))
+        self.assertTrue(self.decidir(chamada("Grep", pattern="x", glob=".dev-ai-setup/**")))
+        self.assertIsNone(self.decidir(chamada("Read", file_path="D:\\dev-ai-setup\\a.py")))
+
+    def test_nas_outras_ferramentas(self):
+        for cmd, pergunta in (("python segredo.py usar LOJA -- curl x", True),
+                              ("Get-Secret x", True), ("op read op://a/b/c", True),
+                              ("cat ~/.dev-ai-setup/segredos/TESTE.json", True),
+                              ("python segredo.py usar TESTE -- curl x", False),
+                              ("python segredo.py listar", False)):
+            with self.subTest(cmd=cmd):
+                codex = self.decidir({"tool_name": "Bash", "tool_input": {"command": cmd}}, "codex")
+                cursor = self.decidir({"command": cmd}, "cursor")
+                copilot = self.decidir({"toolName": "bash", "toolArgs": {"command": cmd}}, "copilot")
+                self.assertEqual(cursor["permission"], "ask" if pergunta else "allow")
+                if pergunta:
+                    self.assertEqual(codex["hookSpecificOutput"]["permissionDecision"], "deny")
+                    self.assertEqual(copilot["permissionDecision"], "ask")
+                else:
+                    self.assertIsNone(codex)
+                    self.assertIsNone(copilot)
+        lido = self.decidir({"file_path": self.LER}, "cursor")
+        self.assertEqual(lido["permission"], "deny")
+        self.assertIn("usar NOME", lido["agent_message"])
+        self.assertTrue(self.decidir({"toolName": "view", "toolArgs": {"path": self.LER}},
+                                     "copilot"))
+
+    def test_pasta_e_a_mesma_do_script(self):
+        sys.path.insert(0, os.path.join(REPO, "claude", "hooks", "segredo"))
+        self.addCleanup(sys.path.pop, 0)
+        import segredo
+        self.assertEqual(guarda.SEGREDOS, segredo.PASTA)
 
 
 class Desligada(unittest.TestCase):

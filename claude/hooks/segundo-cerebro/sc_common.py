@@ -74,3 +74,153 @@ def registrar_erro(script, detalhe=None):
                                           detalhe or traceback.format_exc()))
     except Exception:
         pass
+
+
+def ambiente_git():
+    """Ambiente para git que pode usar a rede: nada para esperando teclado ou janela de
+    credencial, e as mensagens saem em ingles para poderem ser reconhecidas."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
+               LC_ALL="C", LANGUAGE="C")
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    return env
+
+
+def rodar_com_prazo(cmd, timeout, env=None, cwd=None):
+    """(codigo, saida, erro) ou None se nao rodou ou estourou o prazo.
+
+    Saida e erro vao para arquivo, nao para pipe: no Windows o subprocess.run com timeout
+    mata so o git.exe e fica esperando o git-remote-https, que herdou o pipe, sem prazo."""
+    import subprocess
+    import tempfile
+    extra = {} if os.name == "nt" else {"start_new_session": True}
+    with tempfile.TemporaryFile() as saida, tempfile.TemporaryFile() as erro:
+        try:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=saida, stderr=erro,
+                                 env=env, cwd=cwd, **extra)
+        except Exception:
+            return None
+        try:
+            codigo = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "nt":
+                    subprocess.call(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=10)
+                else:
+                    import signal
+                    os.killpg(p.pid, signal.SIGKILL)
+            except Exception:
+                pass
+            try:
+                p.kill()
+            except Exception:
+                pass
+            return None
+        saida.seek(0)
+        erro.seek(0)
+        return (codigo, saida.read().decode("utf-8", "replace"),
+                erro.read().decode("utf-8", "replace"))
+
+
+# So a trava de processo morto deve envelhecer: a do cofre cobre operacao local e curta, e a
+# do envio e renovada por quem a segura.
+TRAVA_VELHA = 600
+
+
+def operacao_pendente(vault):
+    """"merge" ou "rebase" que alguem comecou no cofre e nao terminou, ou None."""
+    def ha(nome):
+        return os.path.exists(os.path.join(vault, ".git", nome))
+    if ha("rebase-merge") or ha("rebase-apply"):
+        return "rebase"
+    return "merge" if ha("MERGE_HEAD") else None
+
+
+def arquivo_trava(vault, nome="cofre"):
+    chave = os.path.normcase(os.path.abspath(vault)).encode("utf-8")
+    import hashlib
+    return os.path.join(STATE_DIR, "%s-%s.lock" % (nome, hashlib.sha1(chave).hexdigest()[:12]))
+
+
+def renovar_trava(vault, nome="cofre"):
+    try:
+        os.utime(arquivo_trava(vault, nome), None)
+    except OSError:
+        pass
+
+
+def _dono(caminho):
+    try:
+        with io.open(caminho, encoding="ascii", errors="replace") as f:
+            return f.read()
+    except (IOError, OSError):
+        return None
+
+
+def _tomar_velha(caminho, velha):
+    """Tira do caminho a trava abandonada. O rename e atomico: de dois que a acharam velha,
+    so um consegue, e o outro nao apaga a trava nova que o primeiro criar."""
+    import time
+    import uuid
+    try:
+        if time.time() - os.path.getmtime(caminho) <= velha:
+            return False
+        destino = "%s.velha-%s" % (caminho, uuid.uuid4().hex)
+        os.rename(caminho, destino)
+        os.remove(destino)
+        return True
+    except OSError:
+        return False
+
+
+def tomar_trava(vault, nome="cofre", espera=0, velha=TRAVA_VELHA):
+    """O token de quem tomou a trava, ou None se nao conseguiu dentro da espera."""
+    import time
+    import uuid
+    caminho = arquivo_trava(vault, nome)
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+    except OSError:
+        return None
+    token = "%d %s" % (os.getpid(), uuid.uuid4().hex)
+    limite = time.time() + espera
+    while True:
+        try:
+            fd = os.open(caminho, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        # No Windows, arquivo em exclusao pendente responde PermissionError: tambem e ocupado.
+        except (FileExistsError, PermissionError):
+            if _tomar_velha(caminho, velha):
+                continue
+            if time.time() >= limite:
+                return None
+            time.sleep(0.1)
+        except OSError:
+            return None
+    try:
+        os.write(fd, token.encode("ascii"))
+    finally:
+        os.close(fd)
+    return token
+
+
+def soltar_trava(vault, token, nome="cofre"):
+    caminho = arquivo_trava(vault, nome)
+    if token and _dono(caminho) == token:
+        try:
+            os.remove(caminho)
+        except OSError:
+            pass
+
+
+def com_trava_do_cofre(vault, func, espera=0, nome="cofre"):
+    """(rodou, resultado). Uma trava so por cofre, para o commit automatico e para a
+    sincronizacao: sem ela, o `add -A` do fim de turno pode cair no meio de um merge."""
+    token = tomar_trava(vault, nome, espera)
+    if token is None:
+        return False, None
+    try:
+        return True, func()
+    finally:
+        soltar_trava(vault, token, nome)

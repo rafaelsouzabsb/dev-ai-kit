@@ -19,7 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sc_common import load_config, read_stdin_json, emit, STATE_DIR, desligada  # noqa: E402
-from stop import lembrete, commit_cofre, sincronizar_agents  # noqa: E402
+from stop import lembrete, commit_cofre, sincronizar_agents, disparar_envio  # noqa: E402
 
 
 def git(pasta, *args):
@@ -68,6 +68,24 @@ def assinatura_cofre(vault):
                 itens.append("%s|%d|%d" % (os.path.relpath(p, vault), st.st_size, st.st_mtime_ns))
     itens.sort()
     return hashlib.sha1("\n".join(itens).encode("utf-8")).hexdigest()
+
+
+def descontar_sincronizacao(anterior, atual=None):
+    """A assinatura que o cofre teria se as notas trazidas da outra estacao ja estivessem
+    nele: nota que chega pelo merge nao e registro desta sessao."""
+    try:
+        from sincronizar import ler_estado
+        trocas = ler_estado().get("trocas") or []
+    except Exception:
+        return anterior
+    for _ in range(len(trocas)):
+        if anterior == atual:
+            break
+        seguinte = next((d for a, d in trocas if a == anterior), None)
+        if seguinte is None or seguinte == anterior:
+            break
+        anterior = seguinte
+    return anterior
 
 
 def dentro(caminho, pasta):
@@ -122,7 +140,14 @@ def avaliar(sid, cwd, continuacao, ferramenta="codex"):
         cfg = load_config()
     except Exception:
         return None
+    motivo = _avaliar(cfg, sid, cwd, continuacao, ferramenta)
+    # So depois da decisao: o merge do envio muda as notas e, antes dela, contaria como
+    # registro desta sessao.
+    disparar_envio(cfg.get("vault", ""), cfg)
+    return motivo
 
+
+def _avaliar(cfg, sid, cwd, continuacao, ferramenta):
     vault = cfg.get("vault", "")
     cwd = cwd or ""
     sincronizar_agents(vault, cfg)
@@ -136,7 +161,7 @@ def avaliar(sid, cwd, continuacao, ferramenta="codex"):
         gravar_estado(sid, {"trabalho": trabalho, "cofre": cofre}, ferramenta)
         return None
 
-    cofre_mudou = cofre != estado.get("cofre")
+    cofre_mudou = cofre != descontar_sincronizacao(estado.get("cofre"), cofre)
     trabalho_novo = (trabalho is not None and trabalho != estado.get("trabalho")
                      and not (vault and dentro(cwd, vault)))
     cobrar = (trabalho_novo and not cofre_mudou and not continuacao

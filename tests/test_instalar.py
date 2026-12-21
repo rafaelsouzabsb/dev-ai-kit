@@ -913,9 +913,9 @@ class CursorECopilot(EdicaoNaMaquina):
         self.assertIn("cursor/agents/qa.md", rotulos)
         self.assertIn("copilot/agents/qa.agent.md", rotulos)
         self.assertIn("copilot/instructions/dev-ai-setup.instructions.md", rotulos)
-        # a guarda serve a todas as ferramentas; o resto de claude/ so ao Claude
+        # a guarda e o segredo.py servem a todas as ferramentas; o resto de claude/ so ao Claude
         self.assertEqual([r for r in rotulos if r.startswith("claude/")],
-                         ["claude/hooks/guarda/guarda.py"])
+                         ["claude/hooks/guarda/guarda.py", "claude/hooks/segredo/segredo.py"])
         instr = [n for _, _, r, n in instalar.alvos(m) if r.endswith(".instructions.md")][0]
         self.assertTrue(instr.startswith('---\napplyTo: "**"'))
         skill = [n for _, _, r, n in instalar.alvos(m) if r == "agentes/skills/demanda/SKILL.md"][0]
@@ -2011,6 +2011,67 @@ class PerguntaDeCliente(unittest.TestCase):
     def test_nao_pergunta_no_cofre_nem_em_pasta_sem_cliente(self):
         for cwd in ("/cofre/02 - DECISOES", "/tmp/avulsa/x", "", os.path.expanduser("~")):
             self.assertEqual(session_start.pergunta_de_cliente(cwd, self.CFG, {}), "", cwd)
+
+
+class NotaDeProjeto(unittest.TestCase):
+    """A nota de escopo projeto e reconhecida sem depender da pasta de uma maquina."""
+
+    def nota(self, titulo, **campos):
+        n = {"titulo": titulo, "escopo": "projeto", "clientes": ["cliente-a"],
+             "clientes_finais": [], "projetos": [], "caminho": ""}
+        n.update(campos)
+        return n
+
+    def test_caminho_de_outra_maquina_nao_esconde_a_nota(self):
+        nota = self.nota("App", caminho="X:/antigo/app")
+        self.assertTrue(session_start.pertence_ao_projeto(nota, "/dev/ClienteA/app/src"))
+        self.assertFalse(session_start.pertence_ao_projeto(nota, "/dev/ClienteA/outro"))
+
+    def test_caminho_desta_maquina_continua_valendo(self):
+        nota = self.nota("Titulo sem relacao", caminho="/dev/ClienteA/app")
+        pertence = session_start.pertence_ao_projeto
+        self.assertTrue(pertence(nota, "/dev/ClienteA/app/src"))
+        self.assertTrue(pertence(nota, "/dev/ClienteA"))
+        self.assertFalse(pertence(nota, "/dev/ClienteA/app-novo"))
+
+    def test_nome_casa_sem_acento_com_hifen_e_inteiro(self):
+        nota = self.nota(u"Gest\u00e3o de Contas")
+        pertence = session_start.pertence_ao_projeto
+        self.assertTrue(pertence(nota, "/dev/ClienteA/gestao-de-contas/src"))
+        self.assertTrue(pertence(nota, "/dev/ClienteA/Gestao_de_Contas"))
+        self.assertFalse(pertence(nota, "/dev/ClienteA/gestao-de-contas-novo"))
+
+    def test_nome_composto_distingue_pastas_iguais(self):
+        nota = self.nota("Regra", projetos=["Final1/app"])
+        pertence = session_start.pertence_ao_projeto
+        self.assertTrue(pertence(nota, "/dev/ClienteA/Final1/app/src"))
+        self.assertFalse(pertence(nota, "/dev/ClienteA/Final2/app"))
+
+    def test_nome_do_repositorio_vale_quando_a_pasta_e_generica(self):
+        nota = self.nota("Regra", projetos=["app-api"])
+        pertence = session_start.pertence_ao_projeto
+        self.assertFalse(pertence(nota, "/dev/ClienteA/repos/backend"))
+        self.assertTrue(pertence(nota, "/dev/ClienteA/repos/backend", "app-api"))
+        self.assertFalse(pertence(nota, "/dev/ClienteA/repos/backend", "app-web"))
+
+    def test_mesmo_nome_em_outro_cliente_nao_vaza(self):
+        nota = self.nota("App", clientes_finais=["final1"])
+        rel = session_start.relevante
+        self.assertTrue(rel(nota, "cliente-a", "/dev/ClienteA/Final1/app", "Final1"))
+        self.assertFalse(rel(nota, "cliente-a", "/dev/ClienteA/Final2/app", "Final2"))
+        self.assertFalse(rel(nota, "cliente-b", "/dev/ClienteB/app"))
+
+    def test_nome_do_repositorio_sai_do_origin(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertIsNone(session_start.nome_do_repositorio(tmp))
+        subprocess.check_call(["git", "init", "-q", tmp])
+        self.assertIsNone(session_start.nome_do_repositorio(tmp))
+        subprocess.check_call(["git", "-C", tmp, "remote", "add", "origin", "x"])
+        for url in ("https://example.com/org/_git/app-api", "https://example.com/org/app-api.git",
+                    "git@example.com:app-api.git", "https://example.com/org/app-api/"):
+            subprocess.check_call(["git", "-C", tmp, "remote", "set-url", "origin", url])
+            self.assertEqual(session_start.nome_do_repositorio(tmp), "app-api", url)
 
 
 class ClienteFinal(unittest.TestCase):

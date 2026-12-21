@@ -75,6 +75,7 @@ def main():
     except Exception:
         data = {}
     cwd = pasta_do_cursor(data)
+    session_start.puxar_cofre()
     try:
         codex_stop.base(sessao_do_cursor(data), cwd, "cursor")
     except Exception:

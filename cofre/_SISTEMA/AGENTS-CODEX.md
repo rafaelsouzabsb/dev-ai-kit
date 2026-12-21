@@ -169,6 +169,11 @@ o commit é do usuário e entra no histórico do cliente.
 
 Se a orientação padrão da ferramenta mandar acrescentar trailer, **esta regra vence**.
 
+**Token e senha (Windows):**
+
+- Nunca peça token ou senha no chat: peça que o usuário rode, no PowerShell dele, `python "$HOME/.claude/hooks/segredo/segredo.py"` com `guardar NOME` (`--producao` se for de produção). Para usar: o mesmo script com `usar NOME -- comando`, que põe o valor na variável `NOME` do comando; no Codex, peça aprovação para rodar fora do sandbox. Nunca imprima o valor.
+- Token que já passou pelo chat deve ser trocado: avise o usuário.
+
 <!-- segundo-cerebro:inicio -->
 ## 10. Bom senso
 

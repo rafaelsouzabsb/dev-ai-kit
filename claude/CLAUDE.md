@@ -73,6 +73,11 @@ Só do Claude Code:
 - Skills de processo de plugins (brainstorming, TDD, planos formais, fluxos com subagentes) só quando a tarefa pedir ou o usuário invocar. Estas instruções têm precedência sobre a regra de plugin que manda invocar skill em toda tarefa.
 - Commit e PR sem trailer de atribuição: nada de `Co-Authored-By:`, rodapé "Generated with…" ou link de sessão. A mensagem termina no conteúdo. Aplicado por `attribution` no `settings.json`.
 
+Token e senha (Windows):
+
+- Nunca peça token ou senha no chat: peça que o usuário rode, no PowerShell dele, `python "$HOME/.claude/hooks/segredo/segredo.py"` com `guardar NOME` (`--producao` se for de produção). Para usar: o mesmo script com `usar NOME -- comando`, que põe o valor na variável `NOME` do comando. Nunca imprima o valor.
+- Token que já passou pelo chat deve ser trocado: avise o usuário.
+
 ## Compact instructions
 
 Ao compactar, o resumo preserva literalmente, sem parafrasear:

@@ -957,6 +957,57 @@ class OrcamentoDosIndices(unittest.TestCase):
         self.assertIn(u"ÍNDICE - STACK (3), ÍNDICE - PADRÕES (3)", texto)
         self.assertEqual(texto.count(u"LINHA ACIMA DE 120"), 1)
 
+    def _contexto_com_indices(self, indices, notas):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cofre = os.path.join(tmp, "cofre")
+        idx = os.path.join(cofre, u"00 - ÍNDICES")
+        os.makedirs(idx)
+        for nome, texto in indices.items():
+            with io.open(os.path.join(idx, nome + ".md"), "w", encoding="utf-8") as f:
+                f.write(texto)
+        self._notas(cofre, notas)
+        self._isolar(dict(instalar.CONFIG_PADRAO, vault=cofre, clientes={"pessoal": [tmp]}))
+        return session_start.contexto({"cwd": tmp})
+
+    def test_nota_repetida_no_mesmo_indice_vira_aviso(self):
+        """O merge=union guarda as duas versoes da linha editada nas duas estacoes."""
+        texto = self._contexto_com_indices(
+            {u"ÍNDICE - PADRÕES": u"- [[Dupla]] — versão de cá\n- [[Única]] — ok\n"
+                                  u"- [[Dupla|apelido]] — versão de lá\n",
+             u"ÍNDICE - STACK": u"- [[Nos dois]] — ok\n",
+             u"ÍNDICE - DECISÕES": u"- [[Nos dois]] — ok\n"},
+            [u"Dupla", u"Única", u"Nos dois"])
+        self.assertIn(u"NOTA REPETIDA NO MESMO INDICE", texto)
+        aviso = texto.split(u"NOTA REPETIDA NO MESMO INDICE")[1]
+        self.assertIn(u"  - ÍNDICE - PADRÕES: [[Dupla]]\n", aviso)
+        self.assertNotIn(u"Única", aviso)
+        self.assertNotIn(u"Nos dois", aviso)
+
+    def test_chave_repetida_no_frontmatter_do_indice_vira_aviso(self):
+        texto = self._contexto_com_indices(
+            {u"ÍNDICE - PADRÕES": u"---\ntipo: indice\natualizado: 2026-12-20\n"
+                                  u"atualizado: 2026-12-21\n---\n\n- [[Nota]] — ok\n",
+             u"ÍNDICE - STACK": u"---\ntipo: indice\n---\n\ntipo: solto\ntipo: no corpo\n"},
+            [u"Nota"])
+        self.assertIn(u"  - ÍNDICE - PADRÕES: atualizado\n", texto)
+        self.assertNotIn(u"  - ÍNDICE - STACK:", texto)
+
+    def test_muitas_repetidas_nao_tomam_o_contexto(self):
+        nomes = [u"Nota repetida numero %03d" % i for i in range(100)]
+        linhas = u"".join(u"- [[%s]] — ok\n" % n for n in nomes)
+        texto = self._contexto_com_indices({u"ÍNDICE - PADRÕES": linhas + linhas}, nomes)
+        aviso = texto.split(u"NOTA REPETIDA NO MESMO INDICE")[1]
+        self.assertEqual(aviso.count(u"  - ÍNDICE - PADRÕES: [["), 20)
+        self.assertIn(u"mais 80", aviso)
+
+    def test_indice_sem_repeticao_nao_avisa(self):
+        texto = self._contexto_com_indices(
+            {u"ÍNDICE - PADRÕES": u"---\ntipo: indice\natualizado: 2026-12-20\n---\n"
+                                  u"- [[Nota]] — cita a [[Nota]] de novo\n"}, [u"Nota"])
+        self.assertNotIn(u"REPETIDA", texto)
+        self.assertNotIn(u"INTEGRIDADE DO COFRE", texto)
+
 
 class RanqueamentoPorStack(unittest.TestCase):
 

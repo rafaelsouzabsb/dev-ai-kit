@@ -12,11 +12,13 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sc_common import (load_config, read_stdin_json, emit, nothing, STATE_DIR,  # noqa: E402
-                       desligada, registrar_erro)
+                       desligada, registrar_erro, com_trava_do_cofre, ambiente_git,
+                       operacao_pendente)
 
 WORK_TOOLS = {
     "Write", "Edit", "MultiEdit", "NotebookEdit",
@@ -141,36 +143,99 @@ def count_work(transcript_path, vault_lower):
     return n, (ultima_escrita_cofre > ultimo_trabalho)
 
 
+SCRIPT_ENVIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sincronizar.py")
+# Flags do CreateProcess. O breakaway tira o envio do Job do host, que de outro modo o mata
+# junto com o hook; host que nao permite breakaway recusa a criacao, e ai vai sem ele.
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+CREATE_NO_WINDOW = 0x08000000
+
+
+def disparar_envio(vault, cfg):
+    """Envia o cofre num processo separado. O fim de turno roda a cada resposta e nao pode
+    esperar a rede; o processo herda nada do hook, para nao segurar o pipe dele."""
+    if not vault or not (cfg or {}).get("remoto_cofre"):
+        return False
+    cmd = [sys.executable, SCRIPT_ENVIO, "--enviar"]
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              close_fds=True, env=ambiente_git())
+    try:
+        if os.name != "nt":
+            subprocess.Popen(cmd, start_new_session=True, **kw)
+            return True
+        flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        try:
+            subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **kw)
+            fora_do_job = True
+        except OSError:
+            subprocess.Popen(cmd, creationflags=flags, **kw)
+            fora_do_job = False
+        # Se o envio sobrevive ao host fechar depende disto; o doctor mostra.
+        _anotar_disparo(fora_do_job)
+        return True
+    except Exception:
+        registrar_erro("stop.py")
+        return False
+
+
+def _anotar_disparo(fora_do_job):
+    import time
+    import sc_common
+    try:
+        os.makedirs(sc_common.STATE_DIR, exist_ok=True)
+        with io.open(os.path.join(sc_common.STATE_DIR, "envio-disparo.json"), "w",
+                     encoding="utf-8") as f:
+            f.write(json.dumps({"breakaway": fora_do_job,
+                                "quando": time.strftime("%Y-%m-%d %H:%M:%S")}))
+    except Exception:
+        pass
+
+
+ESPERA_COMMIT = 5
+
+
 def commit_cofre(vault, cfg, session_id):
     """Versiona o que o agente escreveu no cofre. Silencioso e a prova de falha.
     O commit leva tudo que esta sujo, de qualquer sessao: e versionamento, nao prova de
     que ESTA sessao registrou.
 
     Sem isso, uma escrita automatica ruim apaga memoria sem deixar rastro nem desfazer.
+    Roda sob a trava do cofre, a mesma da sincronizacao: um `add -A` no meio de um merge
+    commitaria os marcadores de conflito. Sem a trava a tempo, pula: o proximo fim de
+    turno leva o que ficou.
     """
     if not cfg.get("commit_automatico", True):
         return False
     if not vault or not os.path.isdir(os.path.join(vault, ".git")):
         return False
     try:
-        import subprocess
-        sujo = subprocess.check_output(
-            ["git", "-C", vault, "status", "--porcelain"],
-            stderr=subprocess.STDOUT, timeout=15)
-        if not sujo.strip():
-            return False
-        n = len([l for l in sujo.decode("utf-8", "replace").splitlines() if l.strip()])
-        subprocess.check_call(["git", "-C", vault, "add", "-A"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=20)
-        msg = "auto: %d arquivo(s) do cofre | sessao %s" % (n, (session_id or "?")[:8])
-        subprocess.check_call(["git", "-C", vault, "commit", "-q", "-m", msg],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=20)
-        return True
+        rodou, feito = com_trava_do_cofre(vault, lambda: _commit(vault, session_id),
+                                          espera=ESPERA_COMMIT)
+        return bool(rodou and feito)
     except Exception:
         registrar_erro("stop.py")
         return False
+
+
+def _commit(vault, session_id):
+    import subprocess
+    # Merge ou rebase pela metade, ou outro git gravando: o `add -A` levaria o estado parcial.
+    if operacao_pendente(vault) or os.path.exists(os.path.join(vault, ".git", "index.lock")):
+        return False
+    sujo = subprocess.check_output(
+        ["git", "-C", vault, "status", "--porcelain", "--untracked-files=normal"],
+        stderr=subprocess.STDOUT, timeout=15)
+    if not sujo.strip():
+        return False
+    n = len([l for l in sujo.decode("utf-8", "replace").splitlines() if l.strip()])
+    subprocess.check_call(["git", "-C", vault, "add", "-A"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          timeout=20)
+    msg = "auto: %d arquivo(s) do cofre | sessao %s" % (n, (session_id or "?")[:8])
+    subprocess.check_call(["git", "-C", vault, "commit", "-q", "-m", msg],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          timeout=20)
+    return True
 
 
 CABECALHO_VSCODE = '---\napplyTo: "**"\n---\n\n'
@@ -246,6 +311,7 @@ def main():
     # e cobrado. A ordem importa: sincroniza primeiro, para o commit pegar o estado final.
     sincronizar_agents(vault, cfg)
     commit_cofre(vault, cfg, data.get("session_id"))
+    disparar_envio(vault, cfg)
 
     if data.get("stop_hook_active"):
         nothing()

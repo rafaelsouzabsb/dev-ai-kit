@@ -73,6 +73,117 @@ O Claude Code carrega essas skills sem passar por leitura (Skills over MCP), e o
 
 Contradição entre notas exige leitura e fica fora do script. A rodada mensal é o extra `curadoria`, oferecido só com o segundo cérebro: o `--aplicar` pergunta e, aceito, agenda `curadoria.py` no dia 1, às 9h, no agendador do sistema (`schtasks` no Windows, LaunchAgent no macOS, uma linha de crontab no Linux), sem modelo. A primeira sessão depois de cada relatório novo mostra uma linha com a data, o número de avisos e o caminho; `--desligar=curadoria` e `--remover` tiram a tarefa. Se o app do Claude ainda tem a tarefa `curadoria-mensal-cofre` (Scheduled tasks), o kit avisa para apagá-la lá, para o relatório não sair duas vezes. Se a máquina estiver desligada às 9h do dia 1, a rodada daquele mês não acontece; rode `curadoria.py` à mão. No macOS, com o cofre em `~/Documents`, na Mesa ou no iCloud Drive, o LaunchAgent pode ser barrado pela privacidade do sistema (TCC) e a rodada falha calada: dê Acesso Total ao Disco ao Python dos hooks ou rode `curadoria.py` à mão.
 
+## Cofre em várias estações
+
+O cofre nasce local e continua local até você pedir o contrário. Com `--remoto-cofre`, ele passa a sincronizar com um repositório git **privado e seu**, e todas as suas estações veem as mesmas notas. O kit não cria esse repositório e, sem a opção, não envia nada, mesmo que o cofre já tenha um `origin`.
+
+> **Uma pessoa por cofre.** Ele junta o que você aprendeu em todos os clientes, então o repositório não é para a equipe. Pelo mesmo motivo, uma máquina de cliente não deveria receber o cofre inteiro: nela, use um cofre próprio, sem `--remoto-cofre`.
+
+### Ligar a primeira estação
+
+Precisa do git 2.38 ou mais novo, com `user.name` e `user.email` configurados.
+
+1. Crie um repositório **vazio e privado**. Com o GitHub CLI:
+
+   ```bash
+   gh repo create segundo-cerebro --private
+   ```
+
+2. Confira que o git da máquina entra nele sem perguntar nada. Se pedir login, faça agora, porque os hooks não abrem janela de login:
+
+   ```bash
+   git ls-remote https://github.com/SEU-LOGIN/segundo-cerebro.git
+   ```
+
+3. Ligue o cofre:
+
+   ```bash
+   python instalar.py --aplicar --remoto-cofre=https://github.com/SEU-LOGIN/segundo-cerebro.git
+   ```
+
+O primeiro envio sai no fim da próxima resposta de uma sessão. Espere ele terminar antes de ligar outra estação: o `--enviar` [à mão](#quando-sincroniza) responde `enviado` ou `em-dia`. O histórico inteiro da branch `main` vai junto; as outras branches do cofre nunca sobem.
+
+O instalador recusa, sem mudar o cofre, quando:
+- qualquer pessoa consegue ler o repositório;
+- a URL traz usuário, senha ou token;
+- o repositório não responde;
+- o cofre já tem um `origin` que o kit não criou;
+- os dois lados têm notas e nenhum commit em comum;
+- o git é mais antigo que o 2.38 ou não tem `user.name` e `user.email`.
+
+Quando ele não consegue descobrir se o repositório é privado (servidor próprio por ssh, por exemplo), liga e avisa para você conferir.
+
+### Ligar as outras estações
+
+Na instalação do kit, use a mesma URL:
+
+```bash
+python instalar.py --aplicar --com-cofre --remoto-cofre=https://github.com/SEU-LOGIN/segundo-cerebro.git
+```
+
+O cofre recém-criado, ainda sem nota, dá lugar ao conteúdo do repositório, e o que havia vai para o backup do kit. Se a pasta já tiver uma nota ou um arquivo seu, nada é trocado e a mensagem diz qual arquivo impediu. Se a estação foi ligada antes do primeiro envio da outra, o aviso fala em históricos sem commit em comum: rode o `--aplicar` de novo. Feche o Obsidian antes: arquivo aberto interrompe a troca, e aí basta rodar de novo.
+
+O caminho do cofre e as pastas dos clientes podem ser diferentes em cada estação, porque ficam no `config.json` de cada uma. Só o **nome** do cliente precisa ser igual, já que é ele que está nas notas. Estação sem a pasta de um projeto continua vendo a nota dele, e nada se perde por ela não existir ali.
+
+### O que sincroniza
+
+| Item | Vai para o repositório? |
+|---|---|
+| Notas e índices | sim |
+| `.obsidian/` (cores, aparência, grafo) | sim; se as duas estações mudarem o mesmo arquivo, cada uma fica com o seu |
+| `.obsidian/workspace*.json` e `.trash/` | não |
+| `_SISTEMA/` (protocolo, regras, templates) | não: o instalador o grava em cada máquina com o caminho e os clientes dela. Edição feita ali vai para o kit com o [`--coletar`](referencia.md#mudar-a-configuração), e chega às outras estações com `git pull` e `--aplicar` |
+| `config.json`, `maquina.json`, estado dos hooks e segredos | não |
+
+### Quando sincroniza
+
+- **No início da sessão**, o hook puxa o que as outras estações enviaram, antes de ler os índices. Sem rede, desiste em poucos segundos e a sessão segue com o que há no disco.
+- **No fim de cada resposta**, um processo separado envia, sem atrasar a resposta. Fechar o app nessa hora pode interromper o envio; ele sai no fim da resposta seguinte.
+- **À mão**, por exemplo antes de trocar de estação:
+
+  ```bash
+  python ~/.claude/hooks/segundo-cerebro/sincronizar.py --enviar
+  ```
+
+  Responde `enviado` ou `em-dia` quando deu certo; qualquer outra palavra é o motivo de não ter ido, e o `--doctor` explica. `ocupado` e `na-fila` só dizem que outro envio já está rodando.
+
+### Quando algo impede
+
+Nada é resolvido sozinho. O envio para, a sessão seguinte começa com o aviso e os comandos, e o `--doctor` mostra o mesmo.
+
+| Aviso | O que houve |
+|---|---|
+| `CONFLITO` | A mesma nota mudou nas duas estações. O cofre não é alterado; você escolhe o que vale. Linhas novas no mesmo índice não dão conflito: as duas ficam. |
+| `CREDENCIAL` | Um commit parece ter senha, token ou chave. Se for real, troque a credencial e refaça o commit, que ainda não subiu. Se for engano, libere com o comando do aviso. |
+| `MARCADOR DE CONFLITO` | Uma nota foi gravada com `<<<<<<<` e `>>>>>>>`. |
+| `PARADA` | Merge ou rebase aberto, cofre fora da `main` ou `origin` diferente do configurado. |
+| `ENVIO ATRASADO`, `SEM SINCRONIZAR` | Falta de rede ou de login por mais de um dia. |
+| `NOTA SEM COMMIT` | O commit automático não consegue gravar, em geral por um `index.lock` esquecido. |
+
+O detector de credencial reconhece os formatos mais comuns, e só eles. Ele é a última barreira, não licença para gravar senha em nota.
+
+### Espelho em outro disco
+
+É independente do repositório: serve de backup local e funciona sem internet.
+
+```bash
+python instalar.py --aplicar --espelho-cofre=E:/Backups/segundo-cerebro.git
+```
+
+O instalador cria o repositório de cópia na pasta (ou adota o que já existe), registra o remoto `backup` e grava um `post-commit` e um `post-merge`, que enviam todas as branches a cada commit e a cada nota que chega de outra estação. Um `post-commit` seu que já envie ao `backup` fica como está; um que faça outra coisa não é sobrescrito, e o espelho não é ligado. Com o disco desligado, o erro vai para `.git/backup-erro.log`, e o commit seguinte com o disco ligado leva o que faltou.
+
+O espelho recebe tudo, sem passar pelo detector de credencial.
+
+### Desligar
+
+O valor vazio para a sincronização e mantém o `origin` e tudo o que já subiu:
+
+```bash
+python instalar.py --aplicar --remoto-cofre=
+```
+
+Para o espelho, `--espelho-cofre=` só esquece a escolha. Para parar as cópias, apague também o `post-commit` e o `post-merge` de `.git/hooks`, no cofre.
+
 ## Superpowers
 
 Mesma versão fixa em todas as ferramentas (ver [Atualizar uma máquina](../README.md#atualizar-uma-máquina)).
@@ -125,23 +236,81 @@ Um hook `PreToolUse` (`~/.claude/hooks/guarda/guarda.py`, matcher `Bash|PowerShe
 - git que descarta alteração da árvore: `git clean` (menos com `-n`/`--dry-run`), `git checkout` com `--`, `.` ou `-f`, e `git restore` que mexe na árvore (sem `--staged`, ou com `--worktree`);
 - escrita em banco por cliente SQL (`sqlcmd`, `psql`, `mysql`, `sqlite3`, `Invoke-Sqlcmd`): com um verbo de escrita no comando (`insert`, `update`, `delete`, `merge`, `drop`, `alter`, `truncate`, `create`) ou com script que o hook não consegue ler (`-i`, `-f`, `--file`, `-InputFile`, redirecionamento ou pipe). Um `select` simples passa;
 - leitura de `.env` e `.env.<algo>` (pelo `Read`, pelo `Grep` ou citado num comando). Modelo sem segredo passa: `.env.example`, `.sample`, `.template`, `.dist`, `.defaults`, `.schema`;
-- segredo do .NET: `dotnet user-secrets list|set|remove|clear` (o `init` passa), o `secrets.json` da pasta `UserSecrets` e certificado `.pfx`/`.p12`, pelo `Read`, pelo `Grep` ou citado num comando.
+- segredo do .NET: `dotnet user-secrets list|set|remove|clear` (o `init` passa), o `secrets.json` da pasta `UserSecrets` e certificado `.pfx`/`.p12`, pelo `Read`, pelo `Grep` ou citado num comando;
+- [segredos fora do chat](#segredos-fora-do-chat): qualquer citação da pasta `~/.dev-ai-setup` (leitura, `Import-Clixml`, curinga), `segredo.py usar` de segredo de produção ou sem um nome fixo no comando, e `segredo.py apagar`. O `usar` de segredo de teste e o `listar` passam;
+- leitura de outros cofres: `Get-Secret` e `op read`.
 
 Você aprova na hora e o Claude segue. No modo auto a caixa também aparece, porque pergunta de hook não vai para o classificador (doc `hooks`).
 
-**Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Isso vale também para o cliente SQL: um verbo dentro de um `select` ou o nome do cliente numa mensagem de commit também perguntam. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), o `appsettings.*.json` (o agente lê o tempo todo, e perguntar a cada leitura viraria clique automático), `git switch --discard-changes` e `git stash drop`/`clear`.
+**Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Isso vale também para o cliente SQL: um verbo dentro de um `select` ou o nome do cliente numa mensagem de commit também perguntam. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), o `appsettings.*.json` (o agente lê o tempo todo, e perguntar a cada leitura viraria clique automático), `git switch --discard-changes`, `git stash drop`/`clear` e o `segredo.py` chamado por cópia com outro nome ou importado num `python -c`.
+
+**Regra que libera tudo vence a guarda.** Na CLI 2.1.81 em modo `-p`, com `--allowedTools Bash`, o hook respondeu `ask` e o comando rodou sem pergunta (medido em 2026-12-19; vale para todos os casos da guarda, não só os de segredo). Não libere `Bash` ou `PowerShell` por inteiro nas permissões. Versões mais novas não foram testadas.
 
 **Nas outras ferramentas** o mesmo `guarda.py` roda com `--ferramenta`, pelo lançador, e responde no formato de cada uma (doc dos hooks de cada ferramenta, conferida em 2026-12-03):
 
 | Ferramenta | Evento | Como pergunta |
 |---|---|---|
 | Codex | `PreToolUse` em `~/.codex/hooks.json` | O Codex lê o `ask` e deixa o comando rodar, então a guarda **nega** e manda o agente pedir o sim em texto. Com o sim, ele repete o comando com o prefixo `GUARDA_CONFIRMADO=1` (no PowerShell, `$env:GUARDA_CONFIRMADO=1;`), que passa. É instrução, não trava: o agente consegue usar o prefixo sem perguntar. O `apply_patch` não é conferido. |
-| Cursor | `beforeShellExecution` e `beforeReadFile` em `~/.cursor/hooks.json` | No shell, `permission: "ask"`. A leitura de arquivo só aceita permitir ou negar: a do `.env` e do segredo do .NET é negada, com a orientação de ler pelo terminal, que pergunta. |
+| Cursor | `beforeShellExecution` e `beforeReadFile` em `~/.cursor/hooks.json` | No shell, `permission: "ask"`. A leitura de arquivo só aceita permitir ou negar: a do `.env` e do segredo do .NET é negada, com a orientação de ler pelo terminal, que pergunta; a da pasta de segredos é negada, com a orientação de usar o `segredo.py usar`. |
 | Copilot | `preToolUse` em `~/.copilot/hooks/guarda.json` | `permissionDecision: "ask"`. No modo autopilot e no agente na nuvem o Copilot troca o `ask` por negar. |
 
 Nas três, a guarda procura o comando e o caminho pelo nome do campo (`command`, `path`, `file_path`...), e não pelo nome da ferramenta, que muda entre elas. O `--doctor` roda a do Cursor e a do Copilot com uma entrada inofensiva; a do Codex fica de fora, como a do Claude no grupo `hooks`.
 
 Entra com ou sem o segundo cérebro. Erro do script não trava a sessão e vai para `~/.claude/hooks/guarda/state/erro.log`, que o `--status` conta.
+
+## Segredos fora do chat
+
+O `segredo.py` (`~/.claude/hooks/segredo/`) guarda um token e o entrega só ao comando que precisa dele. Assim o valor não passa pelo chat, pelo código nem pelo git. Só funciona no Windows: no macOS e no Linux ele avisa, sai com erro e não grava nada.
+
+> **Limite: isto não protege o token contra o agente.** O agente roda com o seu usuário e consegue abrir o arquivo, ou pedir a um comando que imprima o valor. Use para token de teste ou de baixo risco. Token de produção pede permissão mínima no próprio serviço e aprovação a cada uso; a marca `--producao` só faz a guarda perguntar.
+
+**Guardar.** Você roda no seu PowerShell, e o valor é pedido depois, sem aparecer na tela:
+
+```powershell
+python "$HOME/.claude/hooks/segredo/segredo.py" guardar API_TOKEN
+```
+
+Com segredo de produção, acrescente a marca:
+
+```powershell
+python "$HOME/.claude/hooks/segredo/segredo.py" guardar LOJA_TOKEN --producao
+```
+
+O script recusa o valor escrito no comando e recusa rodar sem um console de verdade, que é o caso dos comandos do agente e do Git Bash. No console antigo do Windows, cole com o botão direito: o `Ctrl+V` entra como caractere de controle, e o script recusa. Guardar de novo com o mesmo nome troca o valor, com confirmação, e mantém a marca de produção.
+
+**Usar.** O agente roda, e o comando recebe o valor na variável de ambiente com o nome do segredo. As aspas simples importam: sem elas, quem expande a variável é o shell de fora, que não a tem.
+
+```powershell
+python "$HOME/.claude/hooks/segredo/segredo.py" usar API_TOKEN -- pwsh -NoProfile -Command 'Invoke-RestMethod https://api.exemplo.com/eu -Headers @{ Authorization = "Bearer $env:API_TOKEN" }'
+```
+
+O código de saída do comando é repassado. **Se o comando imprimir o valor** (`--verbose`, `curl -v`, um log), ele aparece na conversa, e o script não tem como impedir: troque o token.
+
+**Ver os nomes e apagar.** Não existe ação que mostre o valor.
+
+```powershell
+python "$HOME/.claude/hooks/segredo/segredo.py" listar
+```
+
+```powershell
+python "$HOME/.claude/hooks/segredo/segredo.py" apagar API_TOKEN
+```
+
+**Onde fica.** Um arquivo por segredo em `~/.dev-ai-setup/segredos`, cifrado com a DPAPI: só o mesmo usuário, na mesma máquina, abre. O nome e a marca de produção ficam legíveis. O script recusa gravar se a pasta estiver dentro de um repositório git ou do OneDrive. Ela não fica no `AppData` porque aplicativo empacotado, como o Claude desktop, pode gravar lá numa cópia própria. O `--remover` não apaga os segredos.
+
+**No Codex**, depende do `sandbox` da seção `[windows]` do `config.toml` (medido em 2026-12-19, com `codex sandbox` e em sessão do `codex exec`):
+
+| Sandbox | O que acontece |
+|---|---|
+| `elevated` | Os comandos rodam com outro usuário do Windows (`CodexSandboxOffline`). Ele lê o arquivo, mas a DPAPI não abre, e o Python instalado no seu perfil nem inicia. O `usar` precisa rodar **fora do sandbox, com a sua aprovação**; em sessão com aprovação `never`, não funciona. |
+| `unelevated` | Roda com o seu usuário, e o `usar` funciona dentro do sandbox. Com o PowerShell 7 da Microsoft Store na frente do `PATH`, o `codex exec` não conseguiu abrir o shell (`CreateProcessAsUserW failed: 5`), e o teste só passou com o PowerShell do Windows. |
+
+Não troque para `unelevated` só por causa disto: enfraquece o sandbox inteiro. O `shell_environment_policy` não interfere, porque filtra o que o Codex passa ao shell, e a variável só nasce depois, no processo filho do script.
+
+**Segredo de servidor MCP** não precisa do script, porque as ferramentas já têm como ler de fora da configuração:
+
+- Claude Code: `${VAR}` no `.mcp.json` (lê a variável de ambiente) ou `headersHelper` (um comando que devolve os cabeçalhos);
+- Codex: `bearer_token_env_var` na seção do servidor no `config.toml`.
 
 ## Context7 e MarkItDown
 

@@ -19,6 +19,9 @@ USO
                                   curadoria agendada); --desligar=/--ligar= aceitam o id
   python instalar.py --cliente=nome=pasta[;pasta]   liga pastas a um cliente (nenhum = sem cliente)
                   [--niveis=2]    os projetos ficam dentro de uma pasta por cliente final
+  python instalar.py --aplicar --remoto-cofre=URL    sincroniza o cofre com um repositório git
+                  privado seu, entre estações (vazio desliga)
+  python instalar.py --aplicar --espelho-cofre=PASTA copia cada commit do cofre para outro disco
   python instalar.py --status     versão do kit instalada, plugins, peças desligadas e erros
   python instalar.py --testar-mcp prova que o Context7 responde e que o MarkItDown converte
   python instalar.py --doctor     confere a máquina item a item, sem gravar nada (sai 1 se houver
@@ -55,6 +58,7 @@ import subprocess
 import sys
 import time
 
+import cofre_remoto
 import extras as kit_extras
 import plataforma
 import plugin_kit
@@ -683,7 +687,7 @@ def mapa(m):
         if "segundo-cerebro" in d:
             if not m["sc"]:
                 continue
-        elif os.path.basename(d) == "guarda":
+        elif os.path.basename(d) in ("guarda", "segredo"):
             if not tem(m, "claude") and not guarda_fora_do_claude(m):
                 continue
         elif not tem(m, "claude"):
@@ -939,8 +943,10 @@ def esqueleto_cofre(cofre, aplicar):
         faltando.append(u"índices")
     if not os.path.isdir(os.path.join(cofre, ".git")):
         faltando.append("git do cofre")
-    if not faltando or not aplicar:
-        return faltando
+    if not aplicar:
+        return faltando + ajustes_git_cofre(cofre, False)
+    if not faltando:
+        return ajustes_git_cofre(cofre, True)
 
     for nome, _, _ in CATEGORIAS:
         d = os.path.join(cofre, nome)
@@ -977,20 +983,155 @@ def esqueleto_cofre(cofre, aplicar):
         ap = os.path.join(cofre, ".obsidian", "appearance.json")
         if not os.path.isfile(ap):
             gravar(ap, json.dumps({"enabledCssSnippets": ["segundo-cerebro-cores"]}, indent=2))
-    gi = os.path.join(cofre, ".gitignore")
-    if not os.path.isfile(gi):
-        gravar(gi, u".obsidian/workspace.json\n.obsidian/workspace-mobile.json\n.trash/\n")
-
     if not os.path.isdir(os.path.join(cofre, ".git")):
-        try:
-            subprocess.check_call(["git", "-C", cofre, "init", "-b", "main", "-q"],
+        iniciar_git(cofre)
+    return faltando + ajustes_git_cofre(cofre, True)
+
+
+def iniciar_git(cofre):
+    try:
+        subprocess.check_call(["git", "-C", cofre, "init", "-b", "main", "-q"],
+                              timeout=60, env=AMBIENTE_SUB)
+        for k, v in (("core.autocrlf", "false"), ("core.quotepath", "false")):
+            subprocess.check_call(["git", "-C", cofre, "config", k, v],
                                   timeout=60, env=AMBIENTE_SUB)
-            for k, v in (("core.autocrlf", "false"), ("core.quotepath", "false")):
-                subprocess.check_call(["git", "-C", cofre, "config", k, v],
-                                      timeout=60, env=AMBIENTE_SUB)
-        except Exception as e:
-            falha("git init do cofre falhou: %r" % e)
-    return faltando
+        return True
+    except Exception as e:
+        falha("git init do cofre falhou: %r" % e)
+        return False
+
+
+# O indice cresce nas duas estacoes ao mesmo tempo: a uniao junta as linhas novas. A
+# configuracao do Obsidian e reescrita pelo app ao fechar: vale a da estacao.
+GITATTRIBUTES = [u"* text=auto eol=lf", u"/00*/*.md merge=union",
+                 u".obsidian/*.json merge=keep-local"]
+# _SISTEMA e gerado pelo instalador com o caminho e os clientes de cada maquina.
+GITIGNORE = [u".obsidian/workspace.json", u".obsidian/workspace-mobile.json", u".trash/",
+             u"_SISTEMA/"]
+
+
+def _linhas_que_faltam(path, linhas):
+    existentes = set(ler(path).splitlines()) if os.path.isfile(path) else set()
+    return [l for l in linhas if l not in existentes]
+
+
+def _acrescentar(path, linhas):
+    atual = ler(path) if os.path.isfile(path) else u""
+    if atual and not atual.endswith(u"\n"):
+        atual += u"\n"
+    gravar(path, atual + u"".join(l + u"\n" for l in linhas))
+
+
+def _git_cofre(cofre, *args):
+    """(codigo, saida, erro). Sem git, ou git travado, vale como falha: o --diff segue."""
+    try:
+        r = subprocess.run(["git", "-C", cofre, "-c", "core.quotepath=false"] + list(args),
+                           capture_output=True, timeout=600, env=AMBIENTE_SUB)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 1, u"", u"%r" % e
+    return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+
+ESPERA_ADOCAO = 30
+
+
+def sob_trava(cofre, func):
+    """(rodou, resultado) sob a trava dos hooks instalados, nao a da copia do repositorio."""
+    sys.path.insert(0, os.path.join(REPO, "claude", "hooks", "segundo-cerebro"))
+    import sc_common
+    estado, sc_common.STATE_DIR = sc_common.STATE_DIR, os.path.join(HOOKDIR, "state")
+    try:
+        return sc_common.com_trava_do_cofre(cofre, func, espera=ESPERA_ADOCAO)
+    finally:
+        sc_common.STATE_DIR = estado
+
+
+def ajustes_git_cofre(cofre, aplicar):
+    """Regras de merge e quebra de linha, _SISTEMA fora do git. No cofre que ja tem
+    historico, cada mudanca no git sai num commit proprio, feito sob a trava dos hooks.
+    Sem aplicar, devolve o que falta; aplicando, o que foi feito."""
+    itens = []
+    attrs, ignore = os.path.join(cofre, ".gitattributes"), os.path.join(cofre, ".gitignore")
+    falta_attrs, falta_ignore = _linhas_que_faltam(attrs, GITATTRIBUTES), _linhas_que_faltam(ignore, GITIGNORE)
+    if falta_attrs:
+        itens.append(".gitattributes")
+    if falta_ignore:
+        itens.append(".gitignore")
+    tem_git = os.path.isdir(os.path.join(cofre, ".git"))
+    sem_driver = tem_git and _git_cofre(cofre, "config", "merge.keep-local.driver")[1].strip() != "true"
+    if sem_driver:
+        itens.append("driver keep-local")
+    tem_head = tem_git and _git_cofre(cofre, "rev-parse", "-q", "--verify", "HEAD")[0] == 0
+    # Com -text, o CRLF e de proposito e o --renormalize nao o toca.
+    crlf = tem_head and any(l.split()[0] in ("i/crlf", "i/mixed") and "attr/-text" not in l
+                            for l in _git_cofre(cofre, "ls-files", "--eol")[1].splitlines() if l.strip())
+    sistema = tem_head and bool(_git_cofre(cofre, "ls-files", "--", "_SISTEMA")[1].strip())
+    if crlf:
+        itens.append("quebra de linha normalizada")
+    if sistema:
+        itens.append("_SISTEMA fora do git")
+    if not aplicar or not itens:
+        return itens
+
+    feito = []
+    if falta_attrs:
+        # No git, a ultima regra vence: as do kit entram antes, e as da pessoa continuam valendo.
+        atual = ler(attrs) if os.path.isfile(attrs) else u""
+        gravar(attrs, u"".join(l + u"\n" for l in falta_attrs) + atual)
+        feito.append(".gitattributes")
+    if falta_ignore:
+        _acrescentar(ignore, falta_ignore)
+        feito.append(".gitignore")
+    if not tem_git:
+        return feito
+    if sem_driver:
+        _git_cofre(cofre, "config", "merge.keep-local.name", "mantem a versao desta estacao")
+        if _git_cofre(cofre, "config", "merge.keep-local.driver", "true")[0] == 0:
+            feito.append("driver keep-local")
+    if tem_head:
+        rodou, commits = sob_trava(cofre, lambda: _commits_de_adocao(cofre, crlf, sistema))
+        if rodou:
+            feito += commits
+        else:
+            aviso("cofre: os hooks estao usando o git do cofre; rode o --aplicar de novo")
+    return feito
+
+
+def _commits_de_adocao(cofre, crlf, sistema):
+    feito = []
+    if _git_cofre(cofre, "diff", "--cached", "--quiet")[0]:
+        aviso("cofre: ha mudanca em stage no git do cofre; faca o commit dela e rode o "
+              "--aplicar de novo")
+        return feito
+    # So o rastreado conta: o --renormalize leva o conteudo atual dele junto, e o arquivo
+    # novo ele nem toca.
+    sujo = [l[3:] for l in _git_cofre(cofre, "status", "--porcelain")[1].splitlines()
+            if not l.startswith("??") and l[3:] not in (".gitattributes", ".gitignore")]
+    _git_cofre(cofre, "add", "--", ".gitattributes", ".gitignore")
+    normaliza = False
+    if crlf:
+        if sujo:
+            aviso("cofre: quebra de linha nao normalizada, ha %d arquivo(s) sem commit; "
+                  "rode o --aplicar de novo depois do commit" % len(sujo))
+        else:
+            normaliza = _git_cofre(cofre, "add", "--renormalize", "--", ".")[0] == 0
+    if _git_cofre(cofre, "diff", "--cached", "--quiet")[0]:
+        r = _git_cofre(cofre, "commit", "-q", "-m", "kit: regras de merge e quebra de linha do cofre")
+        if r[0]:
+            _git_cofre(cofre, "reset", "-q")
+            falha("cofre: o commit das regras de merge falhou:\n%s" % r[2].strip())
+            return feito
+        if normaliza:
+            feito.append("quebra de linha normalizada")
+    if sistema:
+        _git_cofre(cofre, "rm", "-r", "-q", "--cached", "--", "_SISTEMA")
+        r = _git_cofre(cofre, "commit", "-q", "-m", "kit: _SISTEMA passa a ser gerado pelo instalador")
+        if r[0]:
+            _git_cofre(cofre, "reset", "-q")
+            falha("cofre: o commit que tira o _SISTEMA do git falhou:\n%s" % r[2].strip())
+            return feito
+        feito.append("_SISTEMA fora do git")
+    return feito
 
 
 # ------------------------------------------------------------------ obsidian
@@ -1089,38 +1230,11 @@ def _semver(tag):
 
 
 def _rodar_com_prazo(cmd, timeout, env):
-    """(codigo, saida) ou None se nao rodou ou estourou o prazo.
-
-    A saida vai para arquivo, nao para pipe: no Windows o subprocess.run com timeout mata so
-    o git.exe e fica esperando o git-remote-https, que herdou o pipe, sem prazo nenhum."""
-    import tempfile
-    extra = {} if os.name == "nt" else {"start_new_session": True}
-    with tempfile.TemporaryFile() as saida:
-        try:
-            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=saida,
-                                 stderr=subprocess.DEVNULL, env=env, **extra)
-        except Exception:
-            return None
-        try:
-            codigo = p.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            try:
-                if os.name == "nt":
-                    subprocess.call(["taskkill", "/F", "/T", "/PID", str(p.pid)],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    timeout=10)
-                else:
-                    import signal
-                    os.killpg(p.pid, signal.SIGKILL)
-            except Exception:
-                pass
-            try:
-                p.kill()
-            except Exception:
-                pass
-            return None
-        saida.seek(0)
-        return codigo, saida.read().decode("utf-8", "replace")
+    """(codigo, saida) ou None se nao rodou ou estourou o prazo (ver sc_common)."""
+    sys.path.insert(0, os.path.join(REPO, "claude", "hooks", "segundo-cerebro"))
+    from sc_common import rodar_com_prazo
+    r = rodar_com_prazo(cmd, timeout, env)
+    return None if r is None else r[:2]
 
 
 # Consulta so de leitura num repositorio publico: nada pode parar esperando teclado. BatchMode
@@ -1506,6 +1620,43 @@ def tirar_orfaos(m, instalados):
         tirar_pastas_vazias(destino)
 
 
+def aplicar_cofre(m, args):
+    """Repositorio privado, esqueleto, config.json do hook e espelho, nesta ordem."""
+    eu = sys.modules[__name__]
+    remoto, espelho = cofre_remoto.desejado(eu, m, args)
+    remoto_ok = not remoto or cofre_remoto.ligar_remoto(eu, m, remoto)
+    falta = esqueleto_cofre(m["cofre"], True)
+    if falta:
+        print("  ok     cofre: criado %s" % ", ".join(falta))
+    if m["cfg"] is None:
+        cfg = dict(CONFIG_PADRAO, vault=m["cofre"].replace("\\", "/"), clientes=m["clientes"])
+        if m.get("niveis"):
+            cfg["niveis"] = m["niveis"]
+        gravar(CONFIG, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+        m["cfg"] = cfg
+        print("  ok     config.json criado")
+    else:
+        faltando = [k for k in CONFIG_PADRAO if k not in m["cfg"]]
+        # 24000 era o padrao gravado pelo instalador antigo: so o valor mexido a mao fica
+        obsoleta = m["cfg"].get("max_chars_indices") == 24000
+        if faltando or obsoleta:
+            backup(CONFIG, "config.json")
+            for k in faltando:
+                m["cfg"][k] = CONFIG_PADRAO[k]
+            if obsoleta:
+                del m["cfg"]["max_chars_indices"]
+            gravar(CONFIG, json.dumps(m["cfg"], ensure_ascii=False, indent=2) + "\n")
+            if faltando:
+                print("  ok     config.json: chaves novas %s" % ", ".join(faltando))
+            if obsoleta:
+                print("  ok     config.json: max_chars_indices padrao antigo removido")
+    # So depois do cofre pronto: com a chave gravada, os hooks passam a sincronizar.
+    if remoto_ok:
+        cofre_remoto.gravar_escolha(eu, m, "remoto_cofre", remoto)
+    if not espelho or cofre_remoto.ligar_espelho(eu, m, espelho):
+        cofre_remoto.gravar_escolha(eu, m, "espelho_cofre", espelho)
+
+
 def aplicar(m, args=None):
     """Grava tudo; com `args` (o --aplicar do main), antes pergunta e grava a escolha dos extras.
     A escolha vem depois da pre-checagem para config invalida nao deixar nada gravado."""
@@ -1531,30 +1682,7 @@ def aplicar(m, args=None):
     ajustar_superpowers(m, True)
     ajustar_plugin_kit(m, True)
     if m["sc"]:
-        falta = esqueleto_cofre(m["cofre"], True)
-        if falta:
-            print("  ok     cofre: criado %s" % ", ".join(falta))
-        if m["cfg"] is None:
-            cfg = dict(CONFIG_PADRAO, vault=m["cofre"].replace("\\", "/"), clientes=m["clientes"])
-            if m.get("niveis"):
-                cfg["niveis"] = m["niveis"]
-            gravar(CONFIG, json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
-            print("  ok     config.json criado")
-        else:
-            faltando = [k for k in CONFIG_PADRAO if k not in m["cfg"]]
-            # 24000 era o padrao gravado pelo instalador antigo: so o valor mexido a mao fica
-            obsoleta = m["cfg"].get("max_chars_indices") == 24000
-            if faltando or obsoleta:
-                backup(CONFIG, "config.json")
-                for k in faltando:
-                    m["cfg"][k] = CONFIG_PADRAO[k]
-                if obsoleta:
-                    del m["cfg"]["max_chars_indices"]
-                gravar(CONFIG, json.dumps(m["cfg"], ensure_ascii=False, indent=2) + "\n")
-                if faltando:
-                    print("  ok     config.json: chaves novas %s" % ", ".join(faltando))
-                if obsoleta:
-                    print("  ok     config.json: max_chars_indices padrao antigo removido")
+        aplicar_cofre(m, args or set())
 
     registro_settings = None
     if tem(m, "claude"):
@@ -2098,7 +2226,8 @@ def remover(m):
     print("Remove: arquivos e skills extras instalados pelo kit (os editados na maquina")
     print("ficam), hooks do segundo cerebro (Claude, Codex, Cursor e Copilot), a guarda")
     print("e o executar.cmd.")
-    print("Fica: o cofre e o _SISTEMA, o config.json do hook, os plugins e o Obsidian.")
+    print("Fica: o cofre e o _SISTEMA, o config.json do hook, os plugins, o Obsidian e os")
+    print("segredos guardados (~/.dev-ai-setup/segredos).")
     if not sim("Remover?", False):
         print("Nada foi removido.")
         return 0
@@ -3112,7 +3241,8 @@ OPCOES = {"--aplicar", "--diff", "--status", "--remover", "--coletar", "--gerar"
           "--com-cofre", "--sem-cofre", "--forcar", "--sim", "--testar-mcp",
           "--empacotar", "--publicar", "--publicar-web", "--plugin-local", "--doctor", "--rede",
           "--sem-extras"}
-OPCOES_VALOR = {"--ferramentas=", "--cliente=", "--niveis=", "--ligar=", "--desligar=", "--extras="}
+OPCOES_VALOR = {"--ferramentas=", "--cliente=", "--niveis=", "--ligar=", "--desligar=", "--extras=",
+                "--remoto-cofre=", "--espelho-cofre="}
 
 
 def opcoes_invalidas(args):
@@ -3134,6 +3264,10 @@ def main():
     erro_extras = kit_extras.validar_flags(sys.modules[__name__], args)
     if erro_extras:
         sys.stderr.write("%s\n" % erro_extras)
+        raise SystemExit(2)
+    erro_cofre = cofre_remoto.erro_nas_opcoes(args)
+    if erro_cofre:
+        sys.stderr.write("%s\n" % erro_cofre)
         raise SystemExit(2)
     del PENDENCIAS[:]
     try:
@@ -3172,6 +3306,9 @@ def _principal(args):
         print("dev-ai-setup  cofre=%s  clientes=%s" % (m["cofre"], ", ".join(m["clientes"])))
     else:
         print("dev-ai-setup  sem segundo cerebro  regras=%s" % REGRAS_LOCAL.replace("\\", "/"))
+        if any(a.startswith(("--remoto-cofre=", "--espelho-cofre=")) for a in args):
+            falha("--remoto-cofre e --espelho-cofre precisam do segundo cerebro (--com-cofre)")
+            return 1
     print("-" * 70)
     if "--coletar" in args:
         coletar(m)
@@ -3209,6 +3346,8 @@ def _principal(args):
         print("%d destino(s) atualizado(s). Reinicie as ferramentas para valer." % n)
         return 0
     falta = esqueleto_cofre(m["cofre"], False) if m["sc"] else []
+    if m["sc"]:
+        falta = cofre_remoto.previa(sys.modules[__name__], m, args) + falta
     if falta:
         print("  novo   cofre: %s" % ", ".join(falta))
     mudancas, s, conflitos, _ = comparar(m, "--diff" in args)

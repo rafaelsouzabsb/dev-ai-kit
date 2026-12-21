@@ -11,11 +11,12 @@ Configuração do Claude Code, do Codex, do Cursor e do GitHub Copilot que uso e
 | **Agente `qa`** | as quatro ferramentas | Valida a entrega no navegador, em desktop e mobile, contra os critérios de aceite. No plugin, `dev-ai-kit:qa`. |
 | **Superpowers** | as quatro ferramentas | Plugin `obra/superpowers`, na mesma versão fixa em todas. |
 | **Segundo cérebro** | as quatro ferramentas (opcional) | Cofre de notas no Obsidian, com hooks que injetam os índices no início da sessão e cobram o registro no fim, mais o `_SISTEMA` (protocolo, regras de trabalho e de código, templates). |
-| **Guarda** | as quatro ferramentas | Pede confirmação (no Codex, nega e pede o sim em texto) antes de migration, DACPAC, escrita em banco, push forçado ou que apaga branch, `reset --hard`, git que descarta alteração (`clean`, `checkout --`, `restore`) e leitura de `.env` e de segredo do .NET. |
+| **Guarda** | as quatro ferramentas | Pede confirmação (no Codex, nega e pede o sim em texto) antes de migration, DACPAC, escrita em banco, push forçado ou que apaga branch, `reset --hard`, git que descarta alteração (`clean`, `checkout --`, `restore`), leitura de `.env`, de segredo do .NET e da pasta de segredos, e uso de segredo de produção. |
+| **Segredos** | Claude, Codex, Cursor e Copilot, só no Windows | `segredo.py`: guarda token de teste cifrado, fora do chat, e entrega o valor só ao comando que precisa dele ([como usar e limites](guia/como-funciona.md#segredos-fora-do-chat)). |
 | **Context7 e MarkItDown** | as quatro ferramentas | MCP com a documentação da biblioteca na versão do projeto, e conversão local de PDF, Word, Excel e PowerPoint em Markdown. A curadoria mensal avisa quando um MCP do kit muda a skill ou as instruções que publica; para desligar as skills de MCP existe a chave `disableDirectMcpSkills`, só em configuração gerenciada, que o kit não liga ([detalhes](guia/como-funciona.md#segundo-cérebro-em-cada-ferramenta)). |
 | **Compactação local** | só Claude | Compacta em ~40% da janela e guarda o que o `/compact` costuma perder. Tudo na máquina, sem modelo e sem enviar nada a terceiros. |
 
-**O que nunca entra aqui:** as notas do cofre e o mapa de clientes de cada máquina. Cada cofre nasce vazio e aprende com o trabalho daquela máquina.
+**O que nunca entra aqui:** as notas do cofre e o mapa de clientes de cada máquina. Cada cofre nasce vazio e aprende com o trabalho daquela máquina. Quem trabalha em mais de uma pode ligar o cofre a um repositório git privado seu ([como](guia/como-funciona.md#cofre-em-várias-estações)).
 
 ## Sumário
 
@@ -96,6 +97,8 @@ Com "sim", ele pergunta também:
 
 As respostas ficam em `maquina.json`, que não vai para o git, e o `--aplicar` seguinte não pergunta de novo. Para instalar sem perguntas, preencha o `maquina.json` antes, a partir do `maquina.example.json`. O `maquina.json` só é usado na primeira vez: a partir daí, a configuração da máquina mora em `~/.claude/hooks/segundo-cerebro/config.json`.
 
+O cofre fica só nesta máquina. Para usar o mesmo cofre em outra, ou copiar cada nota para outro disco, veja [Cofre em várias estações](guia/como-funciona.md#cofre-em-várias-estações).
+
 Para ligar o segundo cérebro depois:
 
 ```bash
@@ -139,6 +142,8 @@ Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que f
 | `--ferramentas=claude,codex` | Fixa as ferramentas, no lugar da detecção. |
 | `--sim` | Aceita sem perguntar a instalação do que falta. |
 | `--cliente=nome=pasta` | Mapeia um cliente; com `--niveis=2`, uma contratante com clientes finais. |
+| `--remoto-cofre=URL` | Junto com `--aplicar`, sincroniza o cofre com um repositório git privado seu. Vazio, para de sincronizar. Ver [Cofre em várias estações](guia/como-funciona.md#cofre-em-várias-estações). |
+| `--espelho-cofre=PASTA` | Junto com `--aplicar`, copia cada commit do cofre para outro disco. |
 | `--desligar=` / `--ligar=` | Desliga ou religa peças e extras (pelo id), sem desinstalar. |
 | `--extras=a,b` / `--sem-extras` | Escolhe os [extras](guia/referencia.md#extras) sem a pergunta: só os listados, ou nenhum. |
 | `--testar-mcp` | Testa o Context7 e o MarkItDown falando o protocolo MCP de verdade. |

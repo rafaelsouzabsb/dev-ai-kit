@@ -4,8 +4,9 @@
 Pede confirmação ao usuário (permissionDecision "ask") antes de: migration de banco,
 publicação de DACPAC, escrita em banco por cliente SQL, git push forçado ou que apaga branch,
 git reset --hard, git que descarta alteração da árvore (clean, checkout --, restore), leitura
-de .env e de segredo do .NET (user-secrets e certificado .pfx/.p12). O resto passa em
-silêncio. Só biblioteca padrão e Python 3.9: o CI roda nas duas pontas.
+de .env e de segredo do .NET (user-secrets e certificado .pfx/.p12), leitura da pasta de
+segredos do kit e de outros cofres (Get-Secret, op read) e uso de segredo marcado como de
+produção. O resto passa em silêncio. Só biblioteca padrão e Python 3.9: o CI roda nas duas pontas.
 
 Com --ferramenta codex|cursor|copilot, lê a entrada e responde no formato daquela ferramenta.
 """
@@ -20,6 +21,8 @@ import traceback
 BASE = os.path.dirname(os.path.abspath(__file__))
 PECAS_PATH = os.path.join(os.path.dirname(os.path.dirname(BASE)), "dev-ai-setup-pecas.json")
 LOG = os.path.join(BASE, "state", "erro.log")
+# a mesma PASTA do segredo.py
+SEGREDOS = os.path.join(os.path.expanduser("~"), ".dev-ai-setup", "segredos")
 
 # fim de um comando simples dentro de uma linha encadeada
 FIM = r"[^;&|\n]*"
@@ -114,6 +117,18 @@ SEGREDO = re.compile(r"[\w*-]\.(?:pfx|p12)(?![\w.-])"
                      r"|\busersecrets[\\/]+[^\\/\s\"']+[\\/]+secrets\.json\b", re.I)
 SEGREDO_DOTNET = "segredo do .NET (user-secrets ou certificado)"
 
+# A pasta do segredo.py. So ha segredos em ~/.dev-ai-setup, entao basta citar essa pasta: pega
+# tambem o cd seguido de leitura relativa, o curinga e o Import-Clixml sobre ela.
+PASTA_SEGREDOS = re.compile(r"(?<![\w.-])\.dev-ai-setup(?![\w.-])", re.I)
+LEITURA_PASTA = "leitura da pasta de segredos"
+OUTRO_COFRE = re.compile(r"(?<![\w-])(?:Get-Secret(?![\w-])"
+                         r"|op(?:\.exe)?\s+(?:--?[\w-]+(?:=\S+|\s+[^\s-]\S*)?\s+)*read(?![\w-]))", re.I)
+# O nome sai com tudo o que vier antes de espaco ou aspa: "$nome" nao vira um nome valido, e ai
+# nao da para saber qual segredo e.
+USO_SEGREDO = re.compile(r"""\bsegredo\.py["']?\s+["']?(usar|apagar)\b["']?[ \t]*["']?([^\s"']*)""",
+                         re.I)
+NOME_SEGREDO = re.compile(r"[A-Z][A-Z0-9_]{0,63}", re.I)
+
 # .env e .env.<algo>, como palavra solta (src/.env, ".env", '.env.local'); foo.env,
 # process.env e .envrc ficam de fora
 ENV_TOKEN = re.compile(r"(?<![\w.-])\.env((?:\.[\w-]+)*)(?![\w-])", re.I)
@@ -160,6 +175,41 @@ def segredo_no_texto(texto):
     return bool(SEGREDO.search(texto or ""))
 
 
+def de_producao(nome):
+    """None quando o segredo nao existe: o segredo.py falha sozinho."""
+    caminho = os.path.join(SEGREDOS, nome + ".json")
+    if not os.path.isfile(caminho):
+        return None
+    try:
+        with io.open(caminho, encoding="utf-8") as f:
+            return json.load(f)["producao"] is not False
+    except Exception:
+        return True
+
+
+def motivo_segredo(cmd):
+    if PASTA_SEGREDOS.search(cmd):
+        return LEITURA_PASTA
+    if OUTRO_COFRE.search(cmd):
+        return "leitura de cofre de segredos (Get-Secret ou op read)"
+    for acao, nome in USO_SEGREDO.findall(cmd):
+        if acao.lower() == "apagar":
+            return "apagar segredo guardado"
+        if not NOME_SEGREDO.fullmatch(nome):
+            return "uso de segredo sem dizer qual"
+        if de_producao(nome):
+            return "uso de segredo de producao"
+    return None
+
+
+def motivo_caminho(caminho):
+    if env_no_caminho(caminho):
+        return "leitura de .env"
+    if segredo_no_texto(caminho):
+        return SEGREDO_DOTNET
+    return LEITURA_PASTA if PASTA_SEGREDOS.search(caminho or "") else None
+
+
 def motivo_comando(cmd):
     if any(p.search(cmd) for p in MIGRATION):
         return "migration de banco"
@@ -180,7 +230,7 @@ def motivo_comando(cmd):
         return SEGREDO_DOTNET
     if escrita_em_banco(cmd):
         return "escrita em banco"
-    return None
+    return motivo_segredo(cmd)
 
 
 def motivo(entrada):
@@ -189,15 +239,14 @@ def motivo(entrada):
     if ferramenta in ("Bash", "PowerShell"):
         return motivo_comando(dados.get("command") or "")
     if ferramenta == "Read":
-        caminho = dados.get("file_path")
-        if env_no_caminho(caminho):
-            return "leitura de .env"
-        return SEGREDO_DOTNET if segredo_no_texto(caminho) else None
+        return motivo_caminho(dados.get("file_path"))
     if ferramenta == "Grep":
         if env_no_caminho(dados.get("path")) or env_no_texto(dados.get("glob")):
             return "leitura de .env"
         if segredo_no_texto(dados.get("path")) or segredo_no_texto(dados.get("glob")):
             return SEGREDO_DOTNET
+        if any(PASTA_SEGREDOS.search(dados.get(c) or "") for c in ("path", "glob")):
+            return LEITURA_PASTA
     return None
 
 
@@ -228,10 +277,9 @@ def motivo_generico(args):
     for campo in CAMPOS_CAMINHO:
         valor = args.get(campo)
         if isinstance(valor, str) and valor:
-            if env_no_caminho(valor):
-                return "leitura de .env"
-            if segredo_no_texto(valor):
-                return SEGREDO_DOTNET
+            m = motivo_caminho(valor)
+            if m:
+                return m
     return None
 
 
@@ -270,12 +318,15 @@ def decidir_cursor(entrada):
     m = motivo_generico({"file_path": entrada.get("file_path")})
     if not m:
         return {"permission": "allow"}
+    if m == LEITURA_PASTA:
+        orientacao = "Para usar um segredo, rode segredo.py usar NOME -- comando."
+    else:
+        orientacao = ("Se precisar mesmo do arquivo, leia pelo terminal (cat ou Get-Content): o "
+                      "comando pede confirmacao ao usuario antes de rodar.")
     return {"permission": "deny",
             "user_message": "Guarda do dev-ai-setup: %s pela ferramenta de leitura." % m,
-            "agent_message": (
-                "Guarda do dev-ai-setup: %s. A leitura direta foi negada. Se precisar mesmo do "
-                "arquivo, leia pelo terminal (cat ou Get-Content): o comando pede confirmacao "
-                "ao usuario antes de rodar." % m)}
+            "agent_message": "Guarda do dev-ai-setup: %s. A leitura direta foi negada. %s"
+                             % (m, orientacao)}
 
 
 def decidir_copilot(entrada):

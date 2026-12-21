@@ -25,6 +25,7 @@ git diff
 Limites do `--coletar`:
 - **não grava arquivo que cite um cliente**, pelo nome ou pela pasta dos projetos dele, porque o repositório vai para máquinas de outros clientes. Tire a citação na máquina e rode de novo, ou use `--forcar` se tiver certeza;
 - arquivo gerado a partir de `fontes/` não é coletado: a mudança vai na fonte;
+- é também o único caminho de uma edição do `_SISTEMA` até as outras estações, porque ele [não sincroniza com o cofre](como-funciona.md#o-que-sincroniza);
 - só cobre arquivos que já existem no repositório. Skill ou agente novo precisa ser copiado para `claude/` à mão.
 
 ## Clientes e projetos
@@ -60,6 +61,15 @@ powershell -ExecutionPolicy Bypass -File instalar-copilot.ps1 -Cofre D:/segundo-
 O `instalar.py`, quando o `maquina.json` traz clientes sem pasta, pergunta por elas.
 
 **E-mail de commit por contratante.** Na primeira sessão num repositório git de um cliente do mapa, o agente pergunta uma vez qual e-mail aquela contratante espera nos commits, sugerindo os que você já usou ali, e grava com `mapear.py --cliente <nome> --email <email>` (`--email -` desliga a checagem). Depois disso, se o `user.email` do repositório for outro, o início da sessão traz um aviso para corrigir antes do primeiro commit. Os e-mails ficam só no `config.json` da máquina.
+
+## Repositório e espelho do cofre
+
+| Opção, junto com `--aplicar` | Chave no `config.json` | Valor vazio |
+|---|---|---|
+| `--remoto-cofre=URL` | `remoto_cofre` | para de sincronizar; o `origin` do cofre fica |
+| `--espelho-cofre=PASTA` | `espelho_cofre` | esquece o espelho; o remoto `backup`, o `post-commit` e o `post-merge` ficam |
+
+A escolha vale para os `--aplicar` seguintes, sem repetir a opção. Na primeira instalação, as duas chaves podem vir do `maquina.json`. Sem `--aplicar`, o instalador só mostra o que mudaria. URL com senha ou caminho relativo saem com 2, sem fazer nada. Passo a passo, o que sincroniza e os avisos: [Cofre em várias estações](como-funciona.md#cofre-em-várias-estações).
 
 ## Ligar e desligar peças
 
@@ -146,7 +156,7 @@ python instalar.py --doctor
 | `mcp` | Playwright, Context7 e MarkItDown em cada ferramenta; Playwright em `@latest` ou em outra versão é `AVISO`; o MarkItDown é testado com limite de 15 s |
 | `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 4 partes do `SessionStart` juntas contra o texto inteiro |
 | `guarda` | uma pergunta e um silêncio de verdade, pelo pipe do hook |
-| `cofre` | repositório git (cofre dentro de outro repositório é `FALHA`), `user.email`, trava velha do git e pastas fora das categorias |
+| `cofre` | repositório git (cofre dentro de outro repositório é `FALHA`), `user.email`, trava velha do git, `_SISTEMA` ainda versionado e pastas fora das categorias. Com `--remoto-cofre`: versão do git, `origin`, branch, o que falta enviar, última sincronização e pendências, sem consultar o remoto. Com `--espelho-cofre`: hooks, acesso à pasta e cada branch em dia |
 | `extras` | cada extra instalado na versão do manifesto, o Node e o pacote do REA, e a tarefa da curadoria |
 
 A última linha resume, por exemplo `doctor: 45 ok, 6 aviso(s), 0 falha(s)`. A saída é 1 se houver `FALHA` e 0 só com `AVISO`.
@@ -175,7 +185,8 @@ python instalar.py --remover
 
 O `--remover` tira os arquivos instalados pelo kit, os hooks do segundo cérebro (Claude, Codex, Cursor e Copilot), o `executar.cmd` e as skills dos extras, sempre com backup; a tarefa agendada da curadoria também sai. Ficam:
 - os arquivos editados na máquina depois da instalação;
-- o cofre e o `_SISTEMA`;
+- o cofre e o `_SISTEMA`, com o `origin`, o remoto `backup` e os hooks do espelho, que continuam copiando cada commit;
+- os segredos guardados em `~/.dev-ai-setup/segredos` (apague antes com `segredo.py apagar NOME`, se quiser);
 - o `config.json` do hook;
 - os plugins e o Obsidian;
 - os servidores MCP (Playwright, Context7 e MarkItDown) e o venv do MarkItDown (`~/.claude/hooks/venv-markitdown`; quem instalou antes pelo `pip` do sistema tem o pacote lá). Para tirar: `claude mcp remove <nome> --scope user`, a seção `[mcp_servers.<nome>]` do `config.toml` do Codex, a entrada nos JSONs do Cursor e do Copilot, e apagar a pasta do venv (ou `pip uninstall markitdown-mcp markitdown`, no caso antigo).

@@ -17,6 +17,7 @@ import session_start  # noqa: E402
 
 def main():
     raw = read_stdin_text()
+    session_start.puxar_cofre()
     try:
         codex_stop.gravar_base(raw)
     except Exception:

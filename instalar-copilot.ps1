@@ -292,13 +292,20 @@ function Esqueleto-Cofre([string] $cofre, [bool] $gravar) {
     }
     $gi = Join-Path $cofre '.gitignore'
     if (-not (Test-Path -LiteralPath $gi)) {
-        Gravar $gi ".obsidian/workspace.json`n.obsidian/workspace-mobile.json`n.trash/`n"
+        Gravar $gi ".obsidian/workspace.json`n.obsidian/workspace-mobile.json`n.trash/`n_SISTEMA/`n"
+    }
+    # Mesmas regras do instalar.py: uniao nos indices, configuracao do Obsidian da estacao.
+    $ga = Join-Path $cofre '.gitattributes'
+    if (-not (Test-Path -LiteralPath $ga)) {
+        Gravar $ga "* text=auto eol=lf`n/00*/*.md merge=union`n.obsidian/*.json merge=keep-local`n"
     }
     if (-not (Test-Path -LiteralPath (Join-Path $cofre '.git'))) {
         if (Get-Command git -ErrorAction SilentlyContinue) {
             git -C $cofre init -b main -q
             git -C $cofre config core.autocrlf false
             git -C $cofre config core.quotepath false
+            git -C $cofre config merge.keep-local.name 'mantem a versao desta estacao'
+            git -C $cofre config merge.keep-local.driver true
         } else {
             Write-Host '  aviso  sem git: o cofre fica sem versionamento'
         }

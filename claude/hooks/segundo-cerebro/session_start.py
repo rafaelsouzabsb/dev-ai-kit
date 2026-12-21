@@ -416,6 +416,41 @@ TITULO_COM_CONTAGEM = re.compile(r"^## .*\((\d+)\)\s*$", re.M)
 DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+_JA_PUXOU = False
+
+
+def puxar_cofre():
+    """Traz as notas da outra estacao antes de ler os indices e, no Codex, no Cursor e no
+    Copilot, antes da linha de base: depois dela, a nota puxada contaria como registro."""
+    try:
+        cfg = load_config()
+    except Exception:
+        return
+    global _JA_PUXOU
+    try:
+        # O Codex chama antes da linha de base e de novo no main(): quem esperou a trava e
+        # desistiu esperaria outra vez, e a soma chega ao prazo do hook.
+        if cfg.get("remoto_cofre") and not _JA_PUXOU:
+            _JA_PUXOU = True
+            from sincronizar import puxar_uma_vez
+            puxar_uma_vez(cfg)
+    except Exception:
+        from sc_common import registrar_erro
+        registrar_erro("session_start.py")
+
+
+def aviso_do_cofre(cfg):
+    if not cfg.get("remoto_cofre"):
+        return u""
+    try:
+        from sincronizar import aviso_sincronizacao, ler_estado
+        return aviso_sincronizacao(ler_estado(), cfg["vault"])
+    except Exception:
+        from sc_common import registrar_erro
+        registrar_erro("session_start.py")
+        return u""
+
+
 def aviso_curadoria(state_dir):
     """Uma linha sobre o relatorio da curadoria mensal mais novo que o ja avisado, ou "".
     So le state/curadoria-visto.txt; quem grava e marcar_curadoria_vista."""
@@ -477,8 +512,25 @@ def _norm(p):
     return os.path.normpath(p).replace("\\", "/").lower().rstrip("/")
 
 
-def pertence_ao_projeto(info, cwd):
-    """A nota de escopo `projeto` fala do projeto em que a sessao esta?"""
+def _nome(s):
+    return re.sub(r"[\s_]+", "-", _sem_acento(s.strip()))
+
+
+def nome_do_repositorio(cwd):
+    """Nome do repositorio no `origin`: o mesmo em qualquer maquina, ao contrario da pasta."""
+    url = _git(cwd, "remote", "get-url", "origin") if cwd else None
+    if not url:
+        return None
+    nome = re.split(r"[/\\:]", url.rstrip("/\\"))[-1]
+    return re.sub(r"\.git$", "", nome) or None
+
+
+def pertence_ao_projeto(info, cwd, repositorio=None):
+    """A nota de escopo `projeto` fala do projeto em que a sessao esta?
+
+    `caminho` so confirma, nunca exclui: ele vale na maquina em que a nota foi escrita, e
+    o cofre pode ser lido em outra ou depois de a pasta mudar de lugar.
+    """
     if not cwd:
         return False
     alvo = _norm(cwd)
@@ -487,15 +539,13 @@ def pertence_ao_projeto(info, cwd):
     if caminho:
         c = _norm(caminho)
         # a sessao esta dentro do projeto, ou o projeto esta dentro da sessao
-        return alvo == c or alvo.startswith(c + "/") or c.startswith(alvo + "/")
-
-    # sem `caminho`: casa por segmento de pasta com o titulo ou com `projetos:`
-    segmentos = set(alvo.split("/"))
-    for token in [info.get("titulo", "")] + list(info.get("projetos") or []):
-        t = token.strip().lower()
-        if t and (t in segmentos or ("/" + t + "/") in ("/" + alvo + "/")):
+        if alvo == c or alvo.startswith(c + "/") or c.startswith(alvo + "/"):
             return True
-    return False
+
+    pastas = "/%s/" % _nome(alvo)
+    repo = _nome(repositorio or "")
+    nomes = [_nome(t) for t in [info.get("titulo", "")] + list(info.get("projetos") or [])]
+    return any(n == repo or "/%s/" % n in pastas for n in nomes if n)
 
 
 def rotulo(info):
@@ -520,7 +570,7 @@ def _rotulo(info):
     return u"[%s]" % (u"/".join(info.get("clientes") or []) or "?")
 
 
-def relevante(info, cliente, cwd, cliente_final=None):
+def relevante(info, cliente, cwd, cliente_final=None, repositorio=None):
     if info is None:
         return True                      # nota sem metadado ainda: nao esconde
     if info["escopo"] == "global":
@@ -531,7 +581,7 @@ def relevante(info, cliente, cwd, cliente_final=None):
     if finais and (cliente_final or "").lower() not in finais:
         return False
     if info["escopo"] == "projeto":
-        return pertence_ao_projeto(info, cwd)
+        return pertence_ao_projeto(info, cwd, repositorio)
     return True
 
 
@@ -606,6 +656,21 @@ def resumo_da_linha(resto):
 
 
 PROIBIDOS = ':<>"|?*'
+
+
+# O aviso sai do mesmo orcamento dos indices: sem teto, uma uniao ruim esconderia os titulos.
+MAX_REPETIDAS = 20
+
+
+def chaves_repetidas(texto):
+    """Chaves que aparecem mais de uma vez no frontmatter."""
+    m = re.match(r"^---\s*\n(.*?)\n---", texto, re.S)
+    vistas, repetidas = set(), []
+    for chave in re.findall(r"^([\w-]+)\s*:", m.group(1) if m else u"", re.M):
+        if chave in vistas and chave not in repetidas:
+            repetidas.append(chave)
+        vistas.add(chave)
+    return repetidas
 
 
 def arquivos_sem_extensao_vazios(vault):
@@ -760,6 +825,8 @@ def contexto(data):
     projeto = detecta_projeto(cwd, mapa_cli, cliente, niveis)
     cliente_final = detecta_cliente_final(cwd, mapa_cli, cliente, niveis)
 
+    repositorio = nome_do_repositorio(cwd)
+
     notas = mapa_notas(vault)
 
     partes = [PROTOCOLO.format(
@@ -777,6 +844,9 @@ def contexto(data):
         email = aviso_email(cwd, cfg, cliente)
         if email:
             partes.append(email)
+    sincronizacao = aviso_do_cofre(cfg)
+    if sincronizacao:
+        partes.append(sincronizacao)
     curadoria = aviso_curadoria(STATE_DIR)
     if curadoria:
         partes.append(u"\n" + curadoria + u"\n")
@@ -801,6 +871,7 @@ def contexto(data):
     categorias = []
     longas = []
     indexadas = set()
+    linhas_repetidas, chaves_dobradas = [], []
 
     # Quem entra por ultimo e quem o teto corta. Preferencia e decisao sao as que
     # geram aviso de conflito, entao entram antes das categorias volumosas.
@@ -831,20 +902,24 @@ def contexto(data):
         # (afinidade, ordem no indice, linha completa, so titulo): a de outra stack entra
         # so com o titulo, e as que casam com o repositorio vem antes, porque o _caber
         # da o resumo as primeiras que cabem.
-        entradas, acima = [], 0
+        entradas, acima, no_indice = [], 0, set()
+        chaves_dobradas += [(nome[:-3], c) for c in chaves_repetidas(corpo)]
         for linha in corpo.splitlines():
             m = LINHA_NOTA.match(linha.strip())
             if not m:
                 continue
             titulo = m.group(1).strip()
             indexadas.add(titulo)
+            if titulo in no_indice and (nome[:-3], titulo) not in linhas_repetidas:
+                linhas_repetidas.append((nome[:-3], titulo))
+            no_indice.add(titulo)
             resto = re.sub(r"^-\s*", "", linha.strip())
             resumo = resumo_da_linha(resto)
             longa = teto_linha and len(resumo) > teto_linha
             if longa:
                 acima += 1
             info = notas.get(titulo)
-            if relevante(info, cliente, cwd, cliente_final):
+            if relevante(info, cliente, cwd, cliente_final, repositorio):
                 if longa:
                     resto = resto[:len(resto) - len(resumo) + teto_linha].rstrip() \
                         + u" [...abra a nota]"
@@ -913,7 +988,8 @@ def contexto(data):
     vazios = arquivos_sem_extensao_vazios(vault)
 
     bloco_integridade = u""
-    if pares or orfas_reais or fantasmas_reais or finais_errados or vazios or longas:
+    if (pares or orfas_reais or fantasmas_reais or finais_errados or vazios or longas
+            or linhas_repetidas or chaves_dobradas):
         aviso = [u"\n\n===== INTEGRIDADE DO COFRE — CORRIJA ANTES DE ENCERRAR =====\n"]
         if pares:
             aviso.append(
@@ -935,6 +1011,21 @@ def contexto(data):
                 u"apagada). Corrija ou remova a linha:\n")
             for t in fantasmas_reais:
                 aviso.append(u"  - [[%s]]\n" % t)
+        # O merge=union dos indices guarda os dois lados de uma linha editada em duas estacoes.
+        if linhas_repetidas:
+            aviso.append(
+                u"\nNOTA REPETIDA NO MESMO INDICE (em geral a mesma linha editada em duas "
+                u"estacoes). Confira na nota qual resumo vale e deixe uma linha so:\n")
+            for indice, titulo in linhas_repetidas[:MAX_REPETIDAS]:
+                aviso.append(u"  - %s: [[%s]]\n" % (indice, titulo))
+            if len(linhas_repetidas) > MAX_REPETIDAS:
+                aviso.append(u"  - e mais %d\n" % (len(linhas_repetidas) - MAX_REPETIDAS))
+        if chaves_dobradas:
+            aviso.append(
+                u"\nCAMPO REPETIDO NO FRONTMATTER DO INDICE. Deixe um so; em data, o mais "
+                u"recente:\n")
+            for indice, chave in chaves_dobradas:
+                aviso.append(u"  - %s: %s\n" % (indice, chave))
         if proibidos or vazios:
             aviso.append(
                 u"\nTITULO COM CARACTERE PROIBIDO NO WINDOWS: com ':' o NTFS cria um "
@@ -1020,22 +1111,28 @@ def _arquivo_ss(data):
     return os.path.join(STATE_DIR, "ss-%s.txt" % sid) if sid else None
 
 
+def _texto_guardado(caminho):
+    try:
+        if caminho and time.time() - os.path.getmtime(caminho) < VALIDADE_SS:
+            with io.open(caminho, encoding="utf-8") as f:
+                return f.read()
+    except (IOError, OSError):
+        pass
+    return None
+
+
 def _contexto_da_sessao(data):
     """As partes rodam em processos paralelos; a primeira que calcula grava o texto e as
     outras o reaproveitam enquanto tiver menos de VALIDADE_SS segundos."""
     if desligada("segundo-cerebro"):
         return contexto(data)
     caminho = _arquivo_ss(data)
-    if caminho:
-        try:
-            if time.time() - os.path.getmtime(caminho) < VALIDADE_SS:
-                with io.open(caminho, encoding="utf-8") as f:
-                    texto = f.read()
-                if texto:
-                    return texto
-        except (IOError, OSError):
-            pass
-    texto = contexto(data)
+    texto = _texto_guardado(caminho)
+    if texto:
+        return texto
+    puxar_cofre()
+    # Quem esperou o pull de outra parte pode achar o texto dela ja pronto.
+    texto = _texto_guardado(caminho) or contexto(data)
     if texto and caminho:
         try:
             if not os.path.isdir(STATE_DIR):

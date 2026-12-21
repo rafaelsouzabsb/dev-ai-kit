@@ -19,6 +19,7 @@ def main():
         data = read_stdin_json()
     except Exception:
         data = {}
+    session_start.puxar_cofre()
     try:
         codex_stop.base(sessao(data), data.get("cwd"), "copilot")
     except Exception:
