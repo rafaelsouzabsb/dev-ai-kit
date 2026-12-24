@@ -156,6 +156,7 @@ python instalar.py --doctor
 | `mcp` | Playwright, Context7 e MarkItDown em cada ferramenta; Playwright em `@latest` ou em outra versão é `AVISO`; o MarkItDown é testado com limite de 15 s |
 | `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 6 partes do `SessionStart` juntas contra o texto inteiro |
 | `guarda` | uma pergunta e um silêncio de verdade, pelo pipe do hook |
+| `permissoes` | regras `allow` do `~/.claude/settings.json` que valem revisão: login na URL (sai só o número da regra), caminho que não existe mais e `git add`/`git commit` liberados. Só `AVISO`: nenhuma regra é tirada sozinha |
 | `cofre` | repositório git (cofre dentro de outro repositório é `FALHA`), `user.email`, trava velha do git, `_SISTEMA` ainda versionado e pastas fora das categorias. Com `--remoto-cofre`: versão do git, `origin`, branch, o que falta enviar, última sincronização e pendências, sem consultar o remoto. Com `--espelho-cofre`: hooks, acesso à pasta e cada branch em dia |
 | `extras` | cada extra instalado na versão do manifesto, o Node e o pacote do REA, e a tarefa da curadoria |
 

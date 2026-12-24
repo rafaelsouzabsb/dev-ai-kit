@@ -96,7 +96,11 @@ Ao compactar, o resumo preserva literalmente, sem parafrasear:
 
 > **Regra inegociável:** o usuário **nunca** vai pedir para você consultar o segundo
 > cérebro nem para registrar algo nele. Isso é comportamento padrão, automático, em
-> **toda** tarefa, em **qualquer** projeto, sem exceção. Não pergunte se pode. Faça.
+> **toda** tarefa, em **qualquer** projeto. Não pergunte se pode. Faça.
+>
+> Só não vale em três casos: você é um subagente (ver abaixo), o bloco `<segundo-cerebro>`
+> avisa que ele está desligado, ou, só para o registro, a tarefa foi trivial e não deixou
+> nada de valor duradouro.
 
 **Cofre:** `{{COFRE_WIN}}`
 

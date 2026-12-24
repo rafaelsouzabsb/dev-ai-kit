@@ -32,8 +32,8 @@ atualizado: AAAA-MM-DD
 ## Onde já foi aplicado
 - [[projeto]] — <versão / resultado>
 
-> Funcionou em **outro cliente**? Mude `escopo` para `global`, generalize o texto e
-> registre a promoção no Histórico. Essa promoção é a métrica de valor do cofre.
+> Funcionou em **outro cliente**? **Proponha** a promoção ao usuário. Só depois do sim mude
+> `escopo` para `global`, generalize o texto e registre a promoção no Histórico.
 
 ## Relacionado
 - [[ ]]

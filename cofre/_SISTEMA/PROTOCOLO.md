@@ -122,7 +122,8 @@ Ao começar a trabalhar num repositório que ainda não tem nota:
 1. Criar `04 - PROJETOS/<nome-do-repo>.md` a partir de `_SISTEMA/TEMPLATES/_template-projeto.md`.
 2. Preencher `cliente`, `stack`, `versao` e `arquitetura` **lendo o repositório**,
    não por suposição: `TargetFramework` nos `.csproj`, `@angular/core` no `package.json`.
-3. Consultar o roster de outros clientes: existe padrão parecido que valha a pena abrir?
+3. Se um título da vitrine de outros clientes parecer útil, **citar ao usuário**. Só abrir a
+   nota se ele pedir (§1).
 4. Fato específico do repo vai no `CLAUDE.md` **dele**, não aqui.
 
 **Não criar nota para repositório em que não se trabalhou.** Nota de projeto nasce

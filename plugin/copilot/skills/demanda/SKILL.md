@@ -151,7 +151,7 @@ mais os fluxos vizinhos.
 - Antes: build e testes passando e o app rodando local. Quem sobe o app é você; o `dev-ai-kit:qa`
   não sobe servidor.
 - Dispare o subagente `dev-ai-kit:qa` com: URL, usuário de teste, critérios de aceite, regras de
-  apresentação, fluxos vizinhos e comando de testes.
+  negócio, regras de apresentação, fluxos vizinhos e comando de testes.
 - O `dev-ai-kit:qa` herda as permissões desta sessão; as instruções dele proíbem editar, mas confira
   com `git status` depois que ele terminar.
 - Defeito volta para quem é responsável: erro de implementação, você corrige; furo de

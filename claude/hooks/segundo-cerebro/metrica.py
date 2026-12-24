@@ -107,8 +107,8 @@ def main():
         print("  baixar o custo por sessao.")
     else:
         print("VEREDITO: %d transferencia(s) comprovada(s) — a premissa se sustenta." % len(promovidas))
-    print("\nComo promover: a nota funcionou em OUTRO cliente -> mude `escopo` para")
-    print("`global`, generalize o texto e escreva a promocao no `## Historico`.")
+    print("\nComo promover: a nota funcionou em OUTRO cliente -> proponha ao usuario. So depois do")
+    print("sim, mude `escopo` para `global`, generalize o texto e registre no `## Historico`.")
 
 
 if __name__ == "__main__":

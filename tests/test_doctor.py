@@ -1067,6 +1067,61 @@ class SincronizacaoDoctor(ComHooksInstalados, base.EdicaoNaMaquina):
         self.assertNotIn("espelho_cofre", cfg)
 
 
+class PermissoesDoctor(base.EdicaoNaMaquina):
+    def setUp(self):
+        super().setUp()
+        self.pasta = os.path.realpath(self.tmp).replace("\\", "/")
+
+    def conferir(self, *regras):
+        instalar.gravar(instalar.SETTINGS, json.dumps({"permissions": {"allow": list(regras)}}))
+        return doctor.permissoes(instalar, self.m)
+
+    def leitura(self, caminho):
+        if os.name == "nt":
+            return "Read(//%s%s)" % (caminho[0].lower(), caminho[2:])
+        return "Read(/%s)" % caminho
+
+    def test_regras_boas_dao_um_ok(self):
+        itens = self.conferir(self.leitura(self.pasta + "/**"), "Bash(dotnet build *)",
+                              "Bash(git status)", "WebFetch(domain:exemplo.com)")
+        self.assertEqual([(i.nivel, i.detalhe) for i in itens], [("OK", "4 conferidas")])
+
+    def test_login_na_url_avisa_sem_mostrar_o_login(self):
+        itens = self.conferir("Bash(ls)", "Bash(git clone http://fulano:segredo@exemplo.com/a.git)")
+        self.assertEqual([(i.nome, i.nivel) for i in itens], [("login na URL", "AVISO")])
+        self.assertIn(": 2", itens[0].detalhe)
+        self.assertNotIn("fulano", repr(itens))
+        self.assertNotIn("segredo", repr(itens))
+
+    def test_caminho_que_sumiu_avisa(self):
+        itens = self.conferir(self.leitura(self.pasta + "/**"),
+                              self.leitura(self.pasta + "/nao-existe-xyz/**"))
+        self.assertEqual([i.nome for i in itens], ["caminho que nao existe"])
+        self.assertIn(": 2", itens[0].detalhe)
+
+    @unittest.skipUnless(os.name == "nt", "letra de unidade so existe no Windows")
+    def test_caminho_dentro_de_comando_do_windows(self):
+        morto = (self.pasta + "/nao-existe-xyz/a b/x").replace("/", "\\\\")
+        novo = (self.pasta + "/pasta nova").replace("/", "\\\\")
+        itens = self.conferir('Bash(git -C "%s" status)' % morto, 'Bash(mkdir "%s")' % novo,
+                              "Bash(git clone http://exemplo.com/a.git)")
+        self.assertEqual([i.nome for i in itens], ["caminho que nao existe"])
+        self.assertTrue(itens[0].detalhe.endswith(": 1"), itens[0].detalhe)
+
+    def test_git_de_escrita_liberado_avisa(self):
+        itens = self.conferir("Bash(git add *)", "Bash(git commit -m ' *)", "Bash(git commit:*)",
+                              "Bash(git *)", "Bash(git log *)", "Bash(git add README.md)")
+        self.assertEqual([i.nome for i in itens], ["git add/commit liberado"])
+        self.assertTrue(itens[0].detalhe.endswith(": 1, 2, 3, 4"), itens[0].detalhe)
+
+    def test_sem_settings_ou_json_invalido_nao_repete_o_aviso(self):
+        if os.path.exists(instalar.SETTINGS):
+            os.remove(instalar.SETTINGS)
+        self.assertEqual(doctor.permissoes(instalar, self.m), [])
+        instalar.gravar(instalar.SETTINGS, "{quebrado")
+        self.assertEqual(doctor.permissoes(instalar, self.m), [])
+
+
 class OpcoesDoctor(unittest.TestCase):
     def test_opcoes_novas_sao_validas(self):
         self.assertEqual(instalar.opcoes_invalidas({"--doctor", "--rede"}), [])

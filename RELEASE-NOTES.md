@@ -2,6 +2,12 @@
 
 O que muda em cada tag `v<versão>` do plugin (`/demanda`, `/resumo-sessao` e o agente `qa`). Para receber uma versão nova, rode `python instalar.py --aplicar` em cada máquina e reinicie as ferramentas.
 
+## 1.0.11 (2026-12-23)
+
+- `/demanda` no Claude: abre as notas do segundo cérebro que tocam o assunto. O texto dizia que elas já estavam no contexto, mas o hook traz só os índices.
+- `/demanda`: o briefing do `qa` passa a levar as regras de negócio, que o agente usa para testar o caminho negativo.
+- `/resumo-sessao` no Claude: lê o identificador da sessão também no PowerShell e, com a peça `compactacao` desligada, não promete que o resumo volta sozinho.
+
 ## 1.0.10 (2026-12-16)
 
 - Cursor: a variante do Cursor ganha a `/resumo-sessao`. Ela grava o resumo em `~/.cursor/resumos/` e diz como trazê-lo de volta colando o caminho no chat, porque o Cursor não tem hook que o devolva ao contexto. A partir do Cursor 3.35, que lê o `.cursor-plugin` do plugin importado do Claude, ela tinha sumido do Cursor.

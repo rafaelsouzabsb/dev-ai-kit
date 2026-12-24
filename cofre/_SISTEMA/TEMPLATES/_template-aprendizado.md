@@ -1,7 +1,7 @@
 ---
 tipo: aprendizado
-escopo: global           # aprendizado que não for global provavelmente é padrão
-cliente: [todos]
+escopo: cliente          # global = só método ou ferramental da máquina, ou promoção aprovada pelo usuário
+cliente: [<{{CLIENTES_CURTO}}|todos>]
 origem: [projeto]
 tags: [aprendizado]
 criado: AAAA-MM-DD

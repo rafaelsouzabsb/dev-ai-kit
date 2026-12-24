@@ -33,8 +33,8 @@ comportamento observado, onde e quando aconteceu.
   **o padrão de plano daquele projeto**. Cada projeto tem o seu; não aplique o de outro.
 - Se o usuário apontou onde está o padrão (uma branch, como `hom`, ou um arquivo), leia de
   lá com `git show <branch>:<arquivo>`, sem trocar de branch.
-- Notas do segundo cérebro deste cliente e projeto que tocam o assunto (já estão no
-  contexto pelo hook).
+- Segundo cérebro: o hook já trouxe os índices deste cliente e projeto, não as notas. Abra
+  as notas que tocam o assunto.
 - Estado do repositório: branch atual e se há alteração não commitada.
 
 ## 3. Classificar
@@ -140,8 +140,8 @@ mais os fluxos vizinhos.
 - Quando: feature média ou grande e bug, com tela afetada. Pequena não convoca.
 - Antes: build e testes passando e o app rodando local. Quem sobe o app é você; o `dev-ai-kit:qa`
   não sobe servidor.
-- Briefing: URL, usuário de teste, critérios de aceite, regras de apresentação, fluxos
-  vizinhos e comando de testes.
+- Briefing: URL, usuário de teste, critérios de aceite, regras de negócio, regras de
+  apresentação, fluxos vizinhos e comando de testes.
 - Defeito volta para quem é responsável: erro de implementação, você corrige (ou devolve
   ao implementador do SDD); furo de requisito, volta ao passo 1 e o critério é ajustado
   com o usuário.

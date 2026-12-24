@@ -950,6 +950,63 @@ def guarda(k, m):
     return itens
 
 
+LOGIN_NA_URL = re.compile(r"https?://[^/\s@\"']+@")
+GIT_LIBERADO = re.compile(r"^(?:Bash|PowerShell)\(git(?:\s+(?:add|commit)\b.*\*|\s*:?\*)")
+REGRA_DE_ARQUIVO = re.compile(r"^(?:Read|Edit|Write)\((.+)\)$")
+# caminho com letra de unidade, entre aspas (aceita espaco) ou solto
+CAMINHO_WINDOWS = re.compile(r"""(?<=["'])[A-Za-z]:[\\/][^"'\n]*|(?<![\w"'])[A-Za-z]:[\\/][^\s"'()|;]*""")
+
+
+def _caminhos_da_regra(regra):
+    """Caminhos absolutos citados na regra. Fora do Windows, so os de Read/Edit/Write: num
+    comando, /algo tambem pode ser opcao."""
+    arquivo = REGRA_DE_ARQUIVO.match(regra)
+    if arquivo:
+        alvo = arquivo.group(1)
+        if not _windows():
+            return [alvo[1:]] if alvo.startswith("//") else []
+        alvo = re.sub(r"^//([A-Za-z])/", r"\1:/", alvo)
+        return [alvo] if re.match(r"[A-Za-z]:[\\/]", alvo) else []
+    return CAMINHO_WINDOWS.findall(regra) if _windows() else []
+
+
+def _caminho_morto(caminho):
+    """A pasta que deveria existir sumiu. Sem curinga, vale a pasta de cima: o comando pode
+    ser o que cria o arquivo. Unidade desconectada nao prova nada."""
+    caminho = re.sub(r"[\\/]+", "/", caminho).rstrip("/")
+    pasta = os.path.dirname(re.split(r"[*?\[{]", caminho, maxsplit=1)[0])
+    unidade = os.path.splitdrive(pasta)[0]
+    if unidade and not os.path.isdir(unidade + "/"):
+        return False
+    return bool(pasta) and not os.path.isdir(pasta)
+
+
+def permissoes(k, m):
+    if not k.tem(m, "claude") or not os.path.isfile(k.SETTINGS):
+        return []
+    try:
+        regras = (k.ler_json(k.SETTINGS).get("permissions") or {}).get("allow") or []
+    except ValueError:
+        return []  # o grupo instalacao ja acusa o JSON invalido
+    regras = [(n, r) for n, r in enumerate(regras, 1) if isinstance(r, str)]
+    # so o numero da regra: o texto pode trazer o login
+    casos = (
+        ("login na URL", lambda r: LOGIN_NA_URL.search(r),
+         "tire a regra do settings.json; se for senha ou token, troque tambem"),
+        ("caminho que nao existe", lambda r: any(map(_caminho_morto, _caminhos_da_regra(r))),
+         "tire a regra do settings.json, ou acerte o caminho"),
+        ("git add/commit liberado", lambda r: GIT_LIBERADO.search(r),
+         "tire a regra: ela passa antes do classificador do modo auto, e a guarda nao cobre commit"),
+    )
+    itens = []
+    for nome, caso, correcao in casos:
+        numeros = [str(n) for n, r in regras if caso(r)]
+        if numeros:
+            itens.append(_aviso("permissoes", nome, "%d regra(s) allow: %s" % (
+                len(numeros), ", ".join(numeros)), correcao))
+    return itens or [_ok("permissoes", "regras allow", "%d conferidas" % len(regras))]
+
+
 def _sincronizacao(k, caminho, remoto):
     """Pelo que esta gravado na maquina: nada aqui consulta o remoto."""
     itens = []
@@ -1196,7 +1253,8 @@ def _rea(k, extra, entrada):
 # (nome, funcao, recebe rede?). Tarefas novas acrescentam aqui.
 GRUPOS = [("base", base, False), ("instalacao", instalacao, False), ("clis", clis, False),
           ("superpowers", superpowers, False), ("plugin", plugin, False), ("mcp", mcp, True),
-          ("hooks", hooks, False), ("guarda", guarda, False), ("cofre", cofre, False),
+          ("hooks", hooks, False), ("guarda", guarda, False),
+          ("permissoes", permissoes, False), ("cofre", cofre, False),
           ("extras", extras, False)]
 
 

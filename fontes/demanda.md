@@ -52,8 +52,8 @@ comportamento observado, onde e quando aconteceu.
 - Se o usuário apontou onde está o padrão (uma branch, como `hom`, ou um arquivo), leia de
   lá com `git show <branch>:<arquivo>`, sem trocar de branch.
 <!-- claude -->
-- Notas do segundo cérebro deste cliente e projeto que tocam o assunto (já estão no
-  contexto pelo hook).
+- Segundo cérebro: o hook já trouxe os índices deste cliente e projeto, não as notas. Abra
+  as notas que tocam o assunto.
 <!-- /claude -->
 <!-- agentes -->
 - Notas do segundo cérebro deste cliente e projeto que tocam o assunto, seguindo o
@@ -206,15 +206,15 @@ mais os fluxos vizinhos.
 - Antes: build e testes passando e o app rodando local. Quem sobe o app é você; o `qa`
   não sobe servidor.
 <!-- claude -->
-- Briefing: URL, usuário de teste, critérios de aceite, regras de apresentação, fluxos
-  vizinhos e comando de testes.
+- Briefing: URL, usuário de teste, critérios de aceite, regras de negócio, regras de
+  apresentação, fluxos vizinhos e comando de testes.
 - Defeito volta para quem é responsável: erro de implementação, você corrige (ou devolve
   ao implementador do SDD); furo de requisito, volta ao passo 1 e o critério é ajustado
   com o usuário.
 <!-- /claude -->
 <!-- agentes -->
 - Dispare o subagente `qa` com: URL, usuário de teste, critérios de aceite, regras de
-  apresentação, fluxos vizinhos e comando de testes.
+  negócio, regras de apresentação, fluxos vizinhos e comando de testes.
 - O `qa` herda as permissões desta sessão; as instruções dele proíbem editar, mas confira
   com `git status` depois que ele terminar.
 - Defeito volta para quem é responsável: erro de implementação, você corrige; furo de

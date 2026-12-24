@@ -50,9 +50,13 @@ Grave o resumo, só o texto dele, com a ferramenta Write, neste arquivo:
 - Troque o `~` pela pasta do usuário e passe ao Write o caminho absoluto. O caminho não
   sai da pasta da skill porque, instalada como plugin, ela mora no cache do plugin, longe
   dos hooks. Se `${CLAUDE_SESSION_ID}` não tiver
-  sido trocado pelo identificador da sessão, use a saída de `echo $CLAUDE_CODE_SESSION_ID`.
+  sido trocado pelo identificador da sessão, leia a variável de ambiente:
+  `echo $CLAUDE_CODE_SESSION_ID` no Bash, `$env:CLAUDE_CODE_SESSION_ID` no PowerShell.
 - Se a pasta `hooks/segundo-cerebro` não existir, o kit foi instalado sem o segundo
   cérebro e não há quem reinjete o arquivo: pule este passo e diga isso ao usuário.
+- Se `~/.claude/dev-ai-setup-pecas.json` existir e listar `compactacao` em `desligadas`, o
+  hook não devolve o resumo: grave assim mesmo e, no passo 3, troque a promessa de volta
+  automática por "depois do `/compact`, peça para ler este arquivo".
 - Já existe um resumo desta sessão ainda não usado? Sobrescreva: vale o mais recente.
 <!-- /claude -->
 <!-- cursor -->
