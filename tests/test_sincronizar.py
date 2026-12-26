@@ -497,6 +497,40 @@ class TravaRevisada(Estacoes):
         self.assertEqual(maximo[0], 1)
         self.assertEqual(len(rodaram), 4)
 
+    def trava_abandonada(self):
+        caminho = sc_common.arquivo_trava(self.a)
+        os.makedirs(os.path.dirname(caminho), exist_ok=True)
+        with open(caminho, "w") as f:
+            f.write("morto")
+        os.utime(caminho, (1, 1))
+        return caminho
+
+    def test_quem_viu_a_trava_velha_nao_leva_a_nova_de_outro(self):
+        # forca a corrida: outro tenta tomar logo depois de este ler a idade da trava
+        caminho = self.trava_abandonada()
+        real, tokens = os.path.getmtime, []
+
+        def getmtime(alvo):
+            idade = real(alvo)
+            if alvo == caminho and not tokens:
+                tokens.append(None)
+                tokens[0] = sc_common.tomar_trava(self.a)
+            return idade
+        with mock.patch.object(sc_common.os.path, "getmtime", getmtime):
+            tokens.append(sc_common.tomar_trava(self.a))
+        self.assertEqual(len(tokens), 2)
+        self.assertEqual(len([t for t in tokens if t]), 1, tokens)
+
+    def test_quem_morreu_retirando_a_trava_velha_nao_a_prende(self):
+        caminho = self.trava_abandonada()
+        codigo = ("import os, sys; sys.path.insert(0, sys.argv[1]); import sc_common; "
+                  "sc_common.os.remove = lambda c: os._exit(7); "
+                  "sc_common._tomar_velha(sys.argv[2], 600)")
+        r = subprocess.run([sys.executable, "-c", codigo, os.path.dirname(sc_common.__file__),
+                            caminho], timeout=30)
+        self.assertEqual(r.returncode, 7)
+        self.assertTrue(sc_common.tomar_trava(self.a))
+
     def test_nao_apaga_trava_alheia(self):
         caminho = sc_common.arquivo_trava(self.a)
 

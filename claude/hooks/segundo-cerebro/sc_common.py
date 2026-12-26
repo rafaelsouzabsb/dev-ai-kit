@@ -158,20 +158,36 @@ def _dono(caminho):
         return None
 
 
+def _so_um(fd):
+    """Exclusividade do sistema sobre o arquivo aberto, sem esperar: OSError se outro a tem.
+    Some com o processo, entao quem morre com ela nao deixa outra trava abandonada."""
+    if os.name == "nt":
+        import msvcrt
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def _tomar_velha(caminho, velha):
-    """Tira do caminho a trava abandonada. O rename e atomico: de dois que a acharam velha,
-    so um consegue, e o outro nao apaga a trava nova que o primeiro criar."""
+    """Tira do caminho a trava abandonada. A idade e lida e a trava removida por um de cada vez:
+    sem isso, quem a achou velha levaria embora a nova que outro criou nesse intervalo. O
+    arquivo .guarda fica no disco de proposito: apaga-lo reabriria a mesma corrida."""
     import time
-    import uuid
     try:
+        fd = os.open(caminho + ".guarda", os.O_CREAT | os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        _so_um(fd)
         if time.time() - os.path.getmtime(caminho) <= velha:
             return False
-        destino = "%s.velha-%s" % (caminho, uuid.uuid4().hex)
-        os.rename(caminho, destino)
-        os.remove(destino)
+        os.remove(caminho)
         return True
     except OSError:
         return False
+    finally:
+        os.close(fd)
 
 
 def tomar_trava(vault, nome="cofre", espera=0, velha=TRAVA_VELHA):
