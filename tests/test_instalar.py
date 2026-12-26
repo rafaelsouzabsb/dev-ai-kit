@@ -116,7 +116,8 @@ def arquivos_md():
     return [f for f in _md_do_repositorio()
             if os.sep + "tests" + os.sep not in f and "README" not in f
             and os.sep + "guia" + os.sep not in f
-            and "INSTALACAO-MANUAL" not in f]  # documentacao: cita os marcadores de proposito
+            # documentacao: cita os marcadores de proposito
+            and "INSTALACAO-MANUAL" not in f and "ESTUDO-MAQUINA" not in f]
 
 
 class IdaEVolta(unittest.TestCase):

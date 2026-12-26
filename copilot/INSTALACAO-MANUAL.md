@@ -6,7 +6,11 @@ rodam. Aqui nada é script: os arquivos são criados pelo próprio Copilot (modo
 VS Code) ou à mão, pelo Explorer e pelo VS Code.
 
 O resultado é o mesmo do `instalar-copilot.ps1`, menos o que depende de programa que a
-política bloqueia (ver a análise).
+política bloqueia (ver a análise), e mais os hooks do segundo cérebro, que aqui têm uma
+versão sem script.
+
+Para descobrir o que ajustar numa máquina já instalada e medir se o segundo cérebro compensa
+nela, siga o [`ESTUDO-MAQUINA.md`](ESTUDO-MAQUINA.md).
 
 - **Parte 1** é para você: análise do que dá e do que não dá para instalar, e os
   testes que confirmam.
@@ -30,9 +34,10 @@ A `ExecutionPolicy` (e o AppLocker, quando há) barram **arquivos de script**: `
 
 - comando digitado no terminal, um por vez;
 - arquivo criado ou editado pelo VS Code ou pelo Copilot;
-- arquivo de texto e JSON lido pelo Copilot, que é tudo o que o kit instala para ele.
+- arquivo de texto e JSON lido pelo Copilot, que é tudo o que o kit instala para ele;
+- comando escrito dentro do JSON de um hook do Copilot, sem arquivo de script.
 
-Então quase todo o kit entra. O que fica de fora é o que **executa** algo.
+Então quase todo o kit entra. O que fica de fora é o que depende de **programa** bloqueado.
 
 ### Peça por peça
 
@@ -40,14 +45,15 @@ Então quase todo o kit entra. O que fica de fora é o que **executa** algo.
 |---|---|---|---|
 | Regras de trabalho e de código | `~/.copilot/copilot-instructions.md` (CLI) e `~/.copilot/instructions/dev-ai-setup.instructions.md` (VS Code) | só arquivo | **Sim** |
 | Segundo cérebro: cofre e `_SISTEMA` | pastas, índices, protocolo e modelos | só arquivo | **Sim**, cofre novo e vazio |
-| Segundo cérebro: leitura no início e registro no fim | as regras mandam o agente ler os índices e registrar | só arquivo | **Sim, por instrução.** Depende de o agente obedecer; nada cobra |
-| Hooks do segundo cérebro (`sessionStart`, `agentStop`) | injetam os índices e cobram o registro | Python, ou script PowerShell | **Não.** Os dois estão bloqueados |
+| Segundo cérebro: leitura no início e registro no fim | as regras mandam o agente ler os índices e registrar | só arquivo | **Sim, por instrução.** Sem os hooks, depende de o agente obedecer; nada cobra |
+| Hooks do segundo cérebro (`sessionStart`, `agentStop`) | injetam os índices e cobram o registro | os originais, Python; os do `hooks-sem-script.json`, só o PowerShell que o Copilot já usa | **Provável: confirme no Passo 3a.** O comando fica no próprio JSON. Não roda se a organização desligou os hooks do Copilot |
 | `/demanda` | skill de triagem de tamanho da demanda | só arquivo | **Sim** |
 | Agente `qa` | valida a entrega no navegador | Playwright MCP, que precisa de Node (`npx`) | **Só com Node.** Sem ele, não instale o agente: ele não teria navegador |
 | Playwright MCP | navegador para o agente | Node (`npx`) e a política de MCP da organização | **Teste 3 e 6** |
 | Context7 MCP | documentação de biblioteca pela internet | acesso a `mcp.context7.com` e a política de MCP | **Teste 5 e 6.** Envia as perguntas para um serviço externo: confira se a política do cliente permite. Com 403 pelo proxy, fica de fora |
 | Proxy corporativo | a saída para a internet passa por um proxy da empresa (Zscaler, por exemplo) | configuração do Windows, que o `npm` e o Node não leem sozinhos | **Testes 5 e 7.** Com proxy ou certificado da empresa, o Passo 5a aponta o `npm` e o Playwright para ele e para o certificado da empresa |
 | MarkItDown MCP | converte documento em Markdown | Python | **Não** |
+| `segredo.py` | guarda token fora do chat | Python | **Não.** O Passo 3 troca a instrução que o cita |
 | Commit sem atribuição | `includeCoAuthoredBy: false` e `git.addAICoAuthor: off` | só configuração | **Sim** |
 | Superpowers | skills de processo | CLI do Copilot (`copilot plugin install`) | **Só com a CLI.** O `copilot` que o VS Code põe no PATH é um atalho e não serve |
 | Versionamento do cofre | `git init` no cofre | git | **Só com git** |
@@ -133,9 +139,10 @@ rodar: aí o Playwright e o `qa` ficam de fora.
 
 ### Resultado esperado mais provável
 
-Com Python e scripts bloqueados, o normal é sobrar: regras, cofre com `_SISTEMA`,
-`/demanda`, commit sem atribuição e, se houver Node e MCP liberado, Playwright, `qa` e
-Context7. Ficam de fora: hooks, MarkItDown e, sem a CLI, o Superpowers. Atrás de proxy
+Com Python e scripts bloqueados, o normal é sobrar: regras, cofre com `_SISTEMA`, hooks do
+segundo cérebro na versão sem script, `/demanda`, commit sem atribuição e, se houver Node e MCP
+liberado, Playwright, `qa` e Context7. Ficam de fora: MarkItDown, `segredo.py` e, sem a CLI, o
+Superpowers. Atrás de proxy
 que bloqueia a categoria de IA, o Context7 também sai, e o Playwright precisa do Passo 5a.
 
 ---
@@ -290,8 +297,30 @@ troque os marcadores. Grave o resultado em dois lugares:
   ```
 
 Os blocos entre `<!-- segundo-cerebro:inicio -->` e `<!-- segundo-cerebro:fim -->` ficam.
-Eles mandam ler os índices no início e registrar no fim, que é o que substitui os hooks
-nesta máquina.
+Eles mandam ler os índices no início e registrar no fim, e continuam valendo se os hooks do
+Passo 3a não rodarem.
+
+Nas duas cópias, troque o parágrafo "Token e senha", que depende do `segredo.py` (Python), por:
+
+```markdown
+**Token e senha:** nunca peça token ou senha no chat e nunca imprima o valor. Peça que o usuário
+digite direto no programa que precisa dele. Token que já passou pelo chat deve ser trocado: avise.
+```
+
+**Passo 3a. Hooks do segundo cérebro, sem script.** Copie `copilot/hooks-sem-script.json` do
+repositório para `~/.copilot/hooks/segundo-cerebro.json`, trocando `__COFRE__` (aparece duas
+vezes) por COFRE, com `/`. Não mude mais nada: o comando fica dentro do JSON de propósito.
+
+- `sessionStart` entrega os índices no bloco `<segundo-cerebro>`.
+- `agentStop` cobra o registro quando o repositório mudou e nenhuma nota mudou. A cobrança
+  abre mais uma volta do agente, que pode contar como mais uma requisição da cota. Para ficar sem
+  ela, apague a chave `agentStop`. Ele usa o git; fora de um repositório, não cobra.
+
+Para conferir, depois de reabrir o VS Code (Passo 10), o usuário abre uma conversa nova e envia:
+`Sem abrir arquivo nem usar ferramenta: o bloco <segundo-cerebro> está no seu contexto? Quais
+índices ele lista?` A resposta certa cita os seis índices (`ÍNDICE - PADRÕES`, ...). Se não
+citar, veja o erro no painel **Output** do VS Code. Hook desligado pela organização não se
+contorna: apague o arquivo e fique só com as instruções.
 
 **Passo 4. `/demanda`.** Copie a pasta `agentes/skills/demanda/` do repositório para
 `~/.agents/skills/demanda/`, sem alteração.
@@ -391,12 +420,13 @@ clone), a data e o que foi pulado. É a base para a próxima atualização.
 **Passo 10. Conferência.** Liste:
 
 - os arquivos criados e mesclados;
-- o que ficou de fora e por quê (os hooks sempre; o resto conforme os testes);
-- a busca por `{{` nos arquivos gravados, que deve voltar vazia.
+- o que ficou de fora e por quê, conforme os testes;
+- a busca por `{{` e por `__COFRE__` nos arquivos gravados, que deve voltar vazia.
 
 Depois, peça ao usuário para fechar todas as janelas do VS Code e abrir de novo. O
 **Developer: Reload Window** não basta: ele não relê as variáveis de ambiente, e o
-`NODE_EXTRA_CA_CERTS` do Passo 5a só vale num VS Code aberto depois do `setx`.
+`NODE_EXTRA_CA_CERTS` do Passo 5a só vale num VS Code aberto depois do `setx`. Com ele reaberto,
+peça ao usuário para fazer a conferência do Passo 3a.
 
 ---
 
@@ -418,7 +448,7 @@ pelo Explorer e pelo VS Code:
 3. **Instruções do VS Code.** Crie `%USERPROFILE%\.copilot\instructions\dev-ai-setup.instructions.md`
    com as três linhas de cabeçalho do Passo 3 e, abaixo, o conteúdo do
    `copilot-instructions.md` já com os marcadores trocados.
-4. **Esqueleto do cofre, JSON e o resto:** os Passos 2, 5a (com proxy), 6, 7 e 9 da
+4. **Esqueleto do cofre, JSON e o resto:** os Passos 2, 3a, 5a (com proxy), 6, 7 e 9 da
    Parte 3, criando os arquivos pelo VS Code e digitando os comandos no terminal.
 
 ---
