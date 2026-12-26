@@ -819,6 +819,28 @@ PADROES_SETTINGS = {
     "autoCompactWindow": (400000, (750000,)),
 }
 
+# O Claude Code ignora o effortLevel do topo, no settings.json do usuario, do Opus 5.5 e do
+# Fable 5.2 em diante: o nivel desses modelos so vale por modelo, onde o /effort tambem grava.
+ESFORCO_POR_MODELO = {
+    "claude-opus-5-6": "medium",
+    "claude-sonnet-5-6": "medium",
+    "claude-haiku-5-5": "medium",
+    "claude-fable-5-2": "medium",
+}
+
+
+def esforco_por_modelo(settings):
+    """modelSettings com o nivel dos modelos que ainda nao tem um; o escolhido na maquina fica."""
+    atual = settings.get("modelSettings")
+    if atual is not None and not isinstance(atual, dict):
+        return atual
+    novo = dict(atual or {})
+    for modelo, nivel in ESFORCO_POR_MODELO.items():
+        cfg = novo.get(modelo, {})
+        if isinstance(cfg, dict):
+            novo[modelo] = dict({"effortLevel": nivel}, **cfg)
+    return novo
+
 
 def chaves_do_kit(settings, registro):
     """Decide quem e dono de cada chave de PADROES_SETTINGS: valor igual ao que o kit gravou
@@ -876,6 +898,7 @@ def settings_mesclado(m):
         else:
             plugins.setdefault(plugin_kit.ID, True)
     novo.update(chaves_do_kit(s, ler_estado().get("settings_kit", {}))[0])
+    novo["modelSettings"] = esforco_por_modelo(s)
     hooks = novo.setdefault("hooks", {})
     # a guarda vale com ou sem o cofre: ela trava a regra de confirmacao do REGRAS-TRABALHO
     grupos = []

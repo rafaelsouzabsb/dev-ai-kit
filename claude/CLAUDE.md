@@ -33,8 +33,8 @@ Quando um caso cair nas duas listas: se a alteração é mecânica e a regra cab
 
 ### Modelo e esforço por subagente
 
-- `haiku`, esforço `low`: mecânico e repetitivo (buscas, renomeações, boilerplate, resumos).
-- `sonnet`, esforço `medium`: implementação multi-arquivo, testes, refatoração, documentação.
+- `haiku`, esforço `medium`: busca ampla, resumo, trabalho mecânico (renomeações, boilerplate) e alteração pequena já especificada por completo. Não use `low`: nele o modelo tende a parar cedo e a pular a conferência.
+- `sonnet`, esforço `medium`: implementação em vários arquivos, testes, refatoração, documentação.
 - `opus`, esforço `high`: revisão de código, verificação e debug que exige julgamento.
 - `fable`, esforço `high`: segunda opinião de arquitetura e bugs complexos sem causa aparente.
 
@@ -51,7 +51,8 @@ O subagente não herda nada da conversa. Todo prompt de Agent deve conter:
 1. Objetivo e critério de pronto.
 2. Paths relevantes e convenções do projeto, incluindo o que as notas do segundo cérebro deste cliente/projeto dizem sobre a tarefa. Consulta e registro no cofre ficam com o orquestrador.
 3. Restrições: o que não pode ser alterado e o que já foi decidido ou descartado na conversa.
-4. Formato de retorno: resumo curto, arquivos alterados e pendências. Sem colar código inteiro.
+4. Conferência: o build, teste ou comando real a rodar antes de dar por pronto. Se nada puder rodar, o subagente diz o que não rodou e por quê.
+5. Formato de retorno: resumo curto, todos os arquivos e comportamentos alterados, a conferência rodada com o resultado, o que falhou, o que foi suposto e o que não foi lido ou testado. Sem colar código inteiro.
 
 ### Depois do subagente
 

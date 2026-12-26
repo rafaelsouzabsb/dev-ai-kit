@@ -151,12 +151,13 @@ python instalar.py --doctor
 |---|---|
 | `base` | Python (3.9 ou mais novo), git, `maquina.json` e o estado do kit |
 | `instalacao` | cada arquivo do kit na máquina contra o repositório: ausente, desatualizado ou editado na máquina |
-| `clis` | Claude, Codex, Cursor e Copilot detectados, e `claude` duplicado de outra instalação |
+| `clis` | Claude, Codex, Cursor e Copilot detectados, `claude` duplicado de outra instalação e `claude` abaixo da 2.1.354, em que `opus` e `sonnet` ainda apontam para modelos anteriores ao 5.6 (`AVISO`) |
 | `superpowers` | versão instalada em cada ferramenta contra a fixa; aviso quando o GitHub tem uma versão estável mais nova que a fixa (sem acesso ao GitHub, não consulta) |
 | `mcp` | Playwright, Context7 e MarkItDown em cada ferramenta; Playwright em `@latest` ou em outra versão é `AVISO`; o MarkItDown é testado com limite de 15 s |
 | `hooks` | cada hook gravado nas ferramentas, rodado pelo comando exato que está lá, com o Python real, numa cópia temporária; as 6 partes do `SessionStart` juntas contra o texto inteiro |
 | `guarda` | uma pergunta e um silêncio de verdade, pelo pipe do hook |
 | `permissoes` | regras `allow` do `~/.claude/settings.json` que valem revisão: login na URL (sai só o número da regra), caminho que não existe mais e `git add`/`git commit` liberados. Só `AVISO`: nenhuma regra é tirada sozinha |
+| `esforco` | nível de esforço de cada modelo atual no `~/.claude/settings.json`; `AVISO` quando há `effortLevel` no topo e falta o nível por modelo, porque o do topo não vale para eles |
 | `cofre` | repositório git (cofre dentro de outro repositório é `FALHA`), `user.email`, trava velha do git, `_SISTEMA` ainda versionado e pastas fora das categorias. Com `--remoto-cofre`: versão do git, `origin`, branch, o que falta enviar, última sincronização e pendências, sem consultar o remoto. Com `--espelho-cofre`: hooks, acesso à pasta e cada branch em dia |
 | `extras` | cada extra instalado na versão do manifesto, o Node e o pacote do REA, e a tarefa da curadoria |
 

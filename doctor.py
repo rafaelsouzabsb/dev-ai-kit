@@ -22,6 +22,8 @@ Item = namedtuple("Item", "grupo nome nivel detalhe correcao")
 
 LIMITE = 15
 NODE_MINIMO = 18
+# antes dela, os apelidos opus e sonnet apontam para a geracao 5.5 ou anterior
+CLAUDE_MINIMO = (2, 1, 354)
 PYTHON_MINIMO = (3, 9)
 
 Resultado = namedtuple("Resultado", "rc saida estouro erro")
@@ -353,6 +355,17 @@ def _login(k, nome, cmd, corrigir, ler_json=False):
     return _ok("clis", nome, "autenticado")
 
 
+def _claude_antigo(linha):
+    """Item de aviso se a versao impressa pela CLI for menor que CLAUDE_MINIMO; senao None."""
+    achou = re.search(r"(\d+)\.(\d+)\.(\d+)", linha or "")
+    if not achou or tuple(map(int, achou.groups())) >= CLAUDE_MINIMO:
+        return None
+    return _aviso("clis", "claude antigo",
+                  "%s; Opus 5.6 e Sonnet 5.6 pedem %s, e abaixo disso opus e sonnet apontam "
+                  "para modelos anteriores" % (achou.group(0), ".".join(map(str, CLAUDE_MINIMO))),
+                  "rode: claude update")
+
+
 def clis(k, m):
     itens = []
     if k.tem(m, "claude"):
@@ -360,7 +373,11 @@ def clis(k, m):
         if not exe:
             itens.append(_aviso("clis", "claude", "CLI fora do PATH", "instale o Claude Code"))
         else:
-            itens.append(_versao(k, "clis", "claude", [exe], "reinstale o Claude Code")[0])
+            item, linha = _versao(k, "clis", "claude", [exe], "reinstale o Claude Code")
+            itens.append(item)
+            antigo = _claude_antigo(linha)
+            if antigo:
+                itens.append(antigo)
             itens.append(_login(k, "claude login", [exe, "auth", "status"],
                                 "rode: claude auth login", ler_json=True))
         copias = _caminho_dos_claude()
@@ -1007,6 +1024,31 @@ def permissoes(k, m):
     return itens or [_ok("permissoes", "regras allow", "%d conferidas" % len(regras))]
 
 
+def esforco(k, m):
+    """O nivel de cada modelo atual e o do modelSettings; o effortLevel do topo nao vale para eles."""
+    if not k.tem(m, "claude") or not os.path.isfile(k.SETTINGS):
+        return []
+    try:
+        settings = k.ler_json(k.SETTINGS)
+    except ValueError:
+        return []  # o grupo instalacao ja acusa o JSON invalido
+    por_modelo = settings.get("modelSettings")
+    por_modelo = por_modelo if isinstance(por_modelo, dict) else {}
+    niveis = {}
+    for modelo in k.ESFORCO_POR_MODELO:
+        cfg = por_modelo.get(modelo)
+        niveis[modelo] = cfg.get("effortLevel") if isinstance(cfg, dict) else None
+    sem = sorted(modelo for modelo, nivel in niveis.items() if not nivel)
+    topo = settings.get("effortLevel")
+    if sem and topo:
+        return [_aviso("esforco", "effortLevel ignorado",
+                       "o %s do topo do settings.json nao vale para %s, que rodam no padrao do "
+                       "modelo" % (topo, ", ".join(sem)),
+                       "rode %s, ou escolha o nivel com /effort em cada modelo" % _aplicar_cmd(k))]
+    return [_ok("esforco", "nivel por modelo", ", ".join(
+        "%s %s" % (modelo, nivel or "padrao") for modelo, nivel in sorted(niveis.items())))]
+
+
 def _sincronizacao(k, caminho, remoto):
     """Pelo que esta gravado na maquina: nada aqui consulta o remoto."""
     itens = []
@@ -1254,7 +1296,8 @@ def _rea(k, extra, entrada):
 GRUPOS = [("base", base, False), ("instalacao", instalacao, False), ("clis", clis, False),
           ("superpowers", superpowers, False), ("plugin", plugin, False), ("mcp", mcp, True),
           ("hooks", hooks, False), ("guarda", guarda, False),
-          ("permissoes", permissoes, False), ("cofre", cofre, False),
+          ("permissoes", permissoes, False), ("esforco", esforco, False),
+          ("cofre", cofre, False),
           ("extras", extras, False)]
 
 

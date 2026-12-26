@@ -344,6 +344,18 @@ python instalar.py --testar-mcp
 
 Ele fala o protocolo MCP com os servidores de verdade: no Context7, inicia a sessão HTTP e pede o `resolve-library-id` do React; no MarkItDown, converte um HTML de prova pela CLI e pelo MCP (`python -m markitdown_mcp` por stdio). Sai com 1 se algum falhar. O `--aplicar` roda o mesmo teste no fim, só para informar: rede fora do ar não desfaz a instalação. Dentro de cada ferramenta, a conferência é a lista de MCP dela (`claude mcp list` mostra `✓ Connected`; no Codex, `codex mcp list`).
 
+## Esforço por modelo no Claude
+
+Do Opus 5.5, Sonnet 5.5, Haiku 5.5 e Fable 5.2 em diante, o Claude Code ignora o `effortLevel` do topo do `~/.claude/settings.json`: o nível só vale por modelo, em `modelSettings`. O `--aplicar` grava `"effortLevel": "medium"` para Opus 5.6, Sonnet 5.6, Haiku 5.5 e Fable 5.2, só onde não há nível:
+
+```json
+"modelSettings": {
+  "claude-opus-5-6": { "effortLevel": "medium" }
+}
+```
+
+Nível já escolhido na máquina, pelo `/effort` ou à mão, fica como está, e as outras chaves do modelo também. Para uma tarefa difícil, suba o nível com `/effort`. O `effortLevel` do topo não é apagado, porque ainda vale para os modelos anteriores. O `--doctor` mostra o nível de cada modelo no grupo `esforco`. Modelo novo entra na constante `ESFORCO_POR_MODELO` do `instalar.py`.
+
 ## Modelo do subagente no Codex
 
 Sem configuração, o subagente do Codex herda o modelo e o esforço do principal, o mais caro. A `/demanda` grande roda o `subagent-driven-development`, que lança um subagente por tarefa, e é aí que o custo aparece. O `--aplicar` grava na tabela `[agents]` do `~/.codex/config.toml`:

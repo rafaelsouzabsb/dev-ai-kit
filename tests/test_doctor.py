@@ -284,6 +284,23 @@ class Doctor(base.EdicaoNaMaquina):
         self.assertEqual(achar(itens, "clis", "mais de um claude"), [])
         self.assertEqual(achar(itens, "clis", "claude", "OK")[0].nivel, "OK")
 
+    def test_claude_abaixo_da_versao_dos_modelos_atuais_avisa(self):
+        self.assertIsNone(doctor._claude_antigo("2.1.354 (Claude Code)"))
+        self.assertIsNone(doctor._claude_antigo("2.2.0 (Claude Code)"))
+        self.assertIsNone(doctor._claude_antigo("sem numero"))
+        self.assertIsNone(doctor._claude_antigo(None))
+        p = os.path.join(self.tmp, "bin")
+        os.makedirs(p)
+        for nome in ("claude", "claude.cmd", "claude.exe"):
+            open(os.path.join(p, nome), "w").close()
+            os.chmod(os.path.join(p, nome), 0o755)
+        # 99 < 354: a comparacao e por numero, nao por texto
+        for versao, esperado in (("2.1.99", ["AVISO"]), ("2.1.357", [])):
+            self.falso.respostas[("claude", "--version")] = versao + " (Claude Code)"
+            with mock.patch.dict(os.environ, {"PATH": p}):
+                a = achar(doctor.clis(self.k, self.m), "clis", "claude antigo")
+            self.assertEqual([i.nivel for i in a], esperado, versao)
+
     def test_gh_logado_pelo_codigo_de_saida(self):
         self.falso.respostas[("gh", "auth")] = (1, "")
         a = achar(doctor.clis(self.k, self.m), "clis", "gh login")
@@ -1065,6 +1082,37 @@ class SincronizacaoDoctor(ComHooksInstalados, base.EdicaoNaMaquina):
             cfg = instalar.ler_json(os.path.join(hooks, "segundo-cerebro", "config.json"))
         self.assertNotIn("remoto_cofre", cfg)
         self.assertNotIn("espelho_cofre", cfg)
+
+
+class EsforcoDoctor(base.EdicaoNaMaquina):
+    def conferir(self, settings):
+        instalar.gravar(instalar.SETTINGS, json.dumps(settings))
+        return doctor.esforco(instalar, self.m)
+
+    def test_effort_do_topo_sem_nivel_por_modelo_avisa_e_o_aplicar_resolve(self):
+        settings = {"effortLevel": "high", "modelSettings": {
+            "claude-opus-5-6": {"effortLevel": "high"},
+            "claude-haiku-5-5": {"autoCompactWindow": "auto"}}}
+        itens = self.conferir(settings)
+        self.assertEqual([(i.nome, i.nivel) for i in itens], [("effortLevel ignorado", "AVISO")])
+        self.assertIn("claude-haiku-5-5", itens[0].detalhe)
+        self.assertNotIn("claude-opus-5-6", itens[0].detalhe)
+        self.assertIn("--aplicar", itens[0].correcao)
+        itens = self.conferir(instalar.settings_mesclado(self.m)[1])
+        self.assertEqual([i.nivel for i in itens], ["OK"])
+        self.assertIn("claude-opus-5-6 high", itens[0].detalhe)
+        self.assertIn("claude-haiku-5-5 medium", itens[0].detalhe)
+
+    def test_sem_effort_do_topo_nao_ha_o_que_avisar(self):
+        for settings in ({}, {"modelSettings": "x"}, {"modelSettings": {"claude-opus-5-6": "x"}}):
+            itens = self.conferir(settings)
+            self.assertEqual([i.nivel for i in itens], ["OK"], settings)
+            self.assertIn("claude-opus-5-6 padrao", itens[0].detalhe)
+
+    def test_sem_claude_ou_json_invalido_fica_calado(self):
+        instalar.gravar(instalar.SETTINGS, "{quebrado")
+        self.assertEqual(doctor.esforco(instalar, self.m), [])
+        self.assertEqual(doctor.esforco(instalar, dict(self.m, ferramentas={"codex"})), [])
 
 
 class PermissoesDoctor(base.EdicaoNaMaquina):

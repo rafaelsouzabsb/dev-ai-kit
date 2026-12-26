@@ -322,6 +322,28 @@ class Mesclas(unittest.TestCase):
         instalar.gravar(instalar.ESTADO, json.dumps({"settings_kit": {"idleCompaction": False}}))
         self.assertIs(instalar.settings_mesclado(COM_UM)[1]["idleCompaction"], True)
 
+    def test_esforco_por_modelo_so_preenche_o_que_falta(self):
+        instalar.gravar(instalar.SETTINGS, json.dumps({"effortLevel": "high", "modelSettings": {
+            "claude-opus-5-6": {"effortLevel": "high"},
+            "claude-haiku-5-5": {"autoCompactWindow": "auto"},
+            "claude-opus-5": {"autoCompactWindow": "auto"}}}))
+        _, novo = instalar.settings_mesclado(SEM_COFRE)
+        self.assertEqual(novo["effortLevel"], "high")
+        self.assertEqual(novo["modelSettings"], {
+            "claude-opus-5-6": {"effortLevel": "high"},
+            "claude-haiku-5-5": {"autoCompactWindow": "auto", "effortLevel": "medium"},
+            "claude-opus-5": {"autoCompactWindow": "auto"},
+            "claude-sonnet-5-6": {"effortLevel": "medium"},
+            "claude-fable-5-2": {"effortLevel": "medium"}})
+        instalar.gravar(instalar.SETTINGS, json.dumps(novo))
+        self.assertEqual(instalar.settings_mesclado(SEM_COFRE)[1], novo)
+
+    def test_esforco_por_modelo_nao_mexe_em_formato_desconhecido(self):
+        self.assertEqual(instalar.esforco_por_modelo({"modelSettings": "x"}), "x")
+        novo = instalar.esforco_por_modelo({"modelSettings": {"claude-opus-5-6": "x"}})
+        self.assertEqual(novo["claude-opus-5-6"], "x")
+        self.assertEqual(novo["claude-sonnet-5-6"], {"effortLevel": "medium"})
+
     def test_hooks_codex_idempotente_e_preserva_terceiros(self):
         instalar.gravar(instalar.CODEX_HOOKS, json.dumps(
             {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "terceiro"}]}]}}))
