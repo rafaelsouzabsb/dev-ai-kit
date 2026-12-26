@@ -1,4 +1,4 @@
-COMANDOS DO ROTEIRO MANUAL DO COPILOT (copilot/INSTALACAO-MANUAL.md)
+COMANDOS DO ROTEIRO MANUAL DO COPILOT (maquina-restrita/INSTALACAO-MANUAL.md)
 
 Como usar: abra este arquivo no Bloco de Notas, copie UMA linha de comando por vez (a
 linha logo abaixo de cada titulo), cole no PowerShell com o botao direito e tecle Enter.

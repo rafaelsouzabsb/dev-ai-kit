@@ -124,7 +124,7 @@ Reinicie o Claude Code (e as outras ferramentas abertas). **No Codex, aprove os 
 
 ### Máquina sem Python, só com o Copilot (Windows)
 
-Para máquina de cliente cuja política bloqueia o Python, o `instalar-copilot.ps1` grava para o Copilot o mesmo que o `instalar.py`, só com o Windows PowerShell 5.1. Passo a passo em [guia/copilot-sem-python.md](guia/copilot-sem-python.md).
+Para máquina de cliente cuja política bloqueia o Python, o `instalar-copilot.ps1` grava para o Copilot o mesmo que o `instalar.py`, só com o Windows PowerShell 5.1. Passo a passo em [guia/copilot-sem-python.md](guia/copilot-sem-python.md). Se a política bloqueia também script, comece pelo [maquina-restrita/LEIA-ME.md](maquina-restrita/LEIA-ME.md).
 
 ## Comandos do instalador
 
@@ -195,6 +195,7 @@ Todo arquivo sobrescrito ganha backup em `~/.claude/backups/dev-ai-setup/<data-h
 | [guia/referencia.md](guia/referencia.md) | Mudar a configuração, clientes e projetos, ligar e desligar peças, extras, doctor, status e remoção, compartilhar e publicar |
 | [guia/como-funciona.md](guia/como-funciona.md) | Onde cada arquivo vai, segundo cérebro em cada ferramenta, Superpowers, plugin `dev-ai-kit`, guarda, Context7 e MarkItDown, compactação local |
 | [guia/copilot-sem-python.md](guia/copilot-sem-python.md) | Instalação só com o PowerShell, para máquina de cliente sem Python |
+| [maquina-restrita/LEIA-ME.md](maquina-restrita/LEIA-ME.md) | Passo a passo para máquina de cliente sem Python e sem script: instalar, diagnosticar e medir pelo próprio Copilot |
 | [guia/testes.md](guia/testes.md) | O que a suíte cobre e como rodar |
 
 ## Fora do escopo

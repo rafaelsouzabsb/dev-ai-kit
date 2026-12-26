@@ -20,16 +20,8 @@ A instalação em si continua no [`INSTALACAO-MANUAL.md`](INSTALACAO-MANUAL.md).
 
 ## Como começar
 
-Abra no VS Code o workspace da Parte 2 do `INSTALACAO-MANUAL.md`, com o clone atualizado. No
-Chat, em modo **Agent**, envie:
-
-```text
-Siga o arquivo copilot/ESTUDO-MAQUINA.md do workspace, só a Fase 1. Pare no fim dela.
-COFRE = <D:/segundo-cerebro>
-Já confirmado como bloqueado: Python, Obsidian e Context7.
-```
-
-Depois de ler o resultado, peça a Fase 2 e, por fim, a Fase 3.
+Siga o [`LEIA-ME.md`](LEIA-ME.md): ele prepara o VS Code e traz o prompt de cada fase. Peça uma
+fase por vez.
 
 ---
 
@@ -263,7 +255,7 @@ Depois:
      `<!-- segundo-cerebro:fim -->`;
    - `cenarios/B/copilot-instructions.md`: texto completo;
    - `cenarios/C/copilot-instructions.md`: igual ao de B.
-3. Copie `copilot/hooks-sem-script.json` do repositório para
+3. Copie `maquina-restrita/hooks-sem-script.json` do repositório para
    `cenarios/C/hooks/segundo-cerebro.json`, com `__COFRE__` trocado pelo mesmo caminho, com `/`.
 4. Peça ao usuário para digitar, um por vez:
 

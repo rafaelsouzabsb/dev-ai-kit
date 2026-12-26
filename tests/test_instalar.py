@@ -117,7 +117,7 @@ def arquivos_md():
             if os.sep + "tests" + os.sep not in f and "README" not in f
             and os.sep + "guia" + os.sep not in f
             # documentacao: cita os marcadores de proposito
-            and "INSTALACAO-MANUAL" not in f and "ESTUDO-MAQUINA" not in f]
+            and os.sep + "maquina-restrita" + os.sep not in f]
 
 
 class IdaEVolta(unittest.TestCase):

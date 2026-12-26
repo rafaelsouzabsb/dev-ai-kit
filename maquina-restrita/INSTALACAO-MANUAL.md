@@ -9,8 +9,9 @@ O resultado é o mesmo do `instalar-copilot.ps1`, menos o que depende de program
 política bloqueia (ver a análise), e mais os hooks do segundo cérebro, que aqui têm uma
 versão sem script.
 
-Para descobrir o que ajustar numa máquina já instalada e medir se o segundo cérebro compensa
-nela, siga o [`ESTUDO-MAQUINA.md`](ESTUDO-MAQUINA.md).
+Comece pelo [`LEIA-ME.md`](LEIA-ME.md), que diz a ordem dos passos. Para descobrir o que ajustar
+numa máquina já instalada e medir se o segundo cérebro compensa nela, há o
+[`ESTUDO-MAQUINA.md`](ESTUDO-MAQUINA.md).
 
 - **Parte 1** é para você: análise do que dá e do que não dá para instalar, e os
   testes que confirmam.
@@ -23,8 +24,8 @@ nela, siga o [`ESTUDO-MAQUINA.md`](ESTUDO-MAQUINA.md).
 ## Parte 1. Análise prévia
 
 > **Sem como copiar deste documento para a máquina?** Todos os comandos dos testes, do
-> Passo 5a, do bloco do Playwright e do Superpowers estão no `comandos-copilot.txt` da raiz
-> do repositório, uma linha por comando: abra no Bloco de Notas, copie uma linha e cole no
+> Passo 5a, do bloco do Playwright e do Superpowers estão no `comandos.txt` desta
+> pasta, uma linha por comando: abra no Bloco de Notas, copie uma linha e cole no
 > PowerShell. Lá o Passo 5a lê o proxy sozinho, sem digitar o endereço.
 
 ### Por que o script falhou e o que isso não bloqueia
@@ -92,7 +93,7 @@ Get-Command node, npx, git, copilot -All -ErrorAction SilentlyContinue | Select-
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.copilot\instructions"
 ```
 
-**Teste 5.** Rede e proxy. Abra o `testar-rede-proxy.txt` do clone no Bloco de Notas,
+**Teste 5.** Rede e proxy. Abra o `testar-rede-proxy.txt` desta pasta no Bloco de Notas,
 copie a linha inteira e cole no terminal. Ele testa cada endereço pelo proxy do Windows,
 com a sua credencial, e grava o resultado em `rede-proxy.txt`. Leia assim:
 
@@ -168,7 +169,7 @@ monte um workspace com as pastas de destino:
 Abra o Chat em modo **Agent** e envie, trocando os valores entre `< >`:
 
 ```text
-Siga a "Parte 3" do arquivo copilot/INSTALACAO-MANUAL.md do workspace.
+Siga a "Parte 3" do arquivo maquina-restrita/INSTALACAO-MANUAL.md do workspace.
 COFRE = <D:/segundo-cerebro>
 CLIENTES = <nome-do-cliente>
 Resultado dos testes da Parte 1: npx <sim|não>, git <sim|não>, CLI do copilot <sim|não>, MCP liberado <sim|não>, Context7 liberado <sim|não>.
@@ -307,7 +308,7 @@ Nas duas cópias, troque o parágrafo "Token e senha", que depende do `segredo.p
 digite direto no programa que precisa dele. Token que já passou pelo chat deve ser trocado: avise.
 ```
 
-**Passo 3a. Hooks do segundo cérebro, sem script.** Copie `copilot/hooks-sem-script.json` do
+**Passo 3a. Hooks do segundo cérebro, sem script.** Copie `maquina-restrita/hooks-sem-script.json` do
 repositório para `~/.copilot/hooks/segundo-cerebro.json`, trocando `__COFRE__` (aparece duas
 vezes) por COFRE, com `/`. Não mude mais nada: o comando fica dentro do JSON de propósito.
 
@@ -460,11 +461,11 @@ pelo Explorer e pelo VS Code:
 2. Veja o que mudou nas peças do Copilot:
 
    ```powershell
-   git diff <commit-anotado>..HEAD --stat -- cofre agentes copilot
+   git diff <commit-anotado>..HEAD --stat -- cofre agentes copilot maquina-restrita
    ```
 
 3. No modo Agent, peça: "Aplique nos destinos da Parte 3 de
-   copilot/INSTALACAO-MANUAL.md só o que mudou entre `<commit-anotado>` e `HEAD`, com os
+   maquina-restrita/INSTALACAO-MANUAL.md só o que mudou entre `<commit-anotado>` e `HEAD`, com os
    mesmos COFRE e CLIENTES." O agente mostra a diferença antes de gravar; edição feita
    na máquina aparece nela.
 4. Atualize o commit em `~/.copilot/dev-ai-setup-manual.txt`.

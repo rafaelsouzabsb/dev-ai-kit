@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Hooks do Copilot com o comando dentro do JSON (copilot/hooks-sem-script.json), para maquina
+"""Hooks do Copilot com o comando dentro do JSON (maquina-restrita/hooks-sem-script.json), para maquina
 em que a politica bloqueia o Python e arquivo de script."""
 import io
 import json
@@ -11,7 +11,7 @@ import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODELO = os.path.join(REPO, "copilot", "hooks-sem-script.json")
+MODELO = os.path.join(REPO, "maquina-restrita", "hooks-sem-script.json")
 RESTRITO = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
 
 

@@ -19,6 +19,7 @@ Referência de cada peça, para quando precisar mexer ou investigar.
 | `fontes/` | não é instalada: gera o `/demanda`, o `/resumo-sessao` e o `qa` de `claude/`, `agentes/`, `codex/`, `cursor/`, `copilot/` e `plugin/` |
 | `plugin/`, `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `.agents/plugins/`, `.github/plugin/` | não são copiados: são o plugin `dev-ai-kit`, que cada ferramenta instala do repositório público (ver [Plugin dev-ai-kit](#plugin-dev-ai-kit)) |
 | `instalar-copilot.ps1` | instalador só do Copilot, sem Python (ver [Máquina sem Python](copilot-sem-python.md)) |
+| `maquina-restrita/` | não é instalada: roteiros e modelos para máquina sem Python e sem script (ver [LEIA-ME](../maquina-restrita/LEIA-ME.md)) |
 
 Os `.md` levam marcadores trocados na instalação: `{{COFRE}}`, `{{COFRE_WIN}}`, `{{REGRAS}}`, `{{REGRAS_WIN}}`, `{{CLIENTES}}` e `{{CLIENTES_CURTO}}`.
 
