@@ -110,8 +110,10 @@ Se o padrão genuinamente não depende de versão (processo, ferramental), escre
 
 ### Separação entre contratantes
 Cada cliente do mapa é uma organização diferente. Nota de escopo `cliente` carrega
-**padrão técnico** — nunca dado de negócio, credencial ou informação identificável
-do cliente. O filtro do hook já limita a exposição; esta regra cobre o resto.
+**padrão técnico**. Dado de negócio (regra de negócio, ambiente, pessoas, contrato,
+relatório) só entra com `cliente_final: [x]`, que limita a nota ao trabalho para ele.
+**Credencial não entra em nota nenhuma.** O filtro do hook já limita a exposição; esta
+regra cobre o resto.
 
 ---
 

@@ -82,8 +82,8 @@ ESCOPO — como escolher:
   sistema de um cliente.
 
 SEPARACAO ENTRE CONTRATANTES: cada cliente do mapa e uma organizacao diferente.
-Nota de escopo `cliente` carrega padrao tecnico — nunca dado de negocio, credencial
-ou informacao identificavel do cliente.
+Nota de escopo `cliente` carrega padrao tecnico. Dado de negocio so entra com
+`cliente_final` (abaixo). Credencial nao entra em nota nenhuma.
 
 CLIENTE FINAL: quando a sessao mostra "cliente final = X", o trabalho e para o
 cliente X atraves da contratante. Nota sobre fato DESSE cliente final (regra de

@@ -100,8 +100,8 @@ Se o padrão genuinamente não depende de versão, escrever `n/a` **explicitamen
 nunca deixar vazio.
 
 **Separação entre contratantes:** Cada cliente do mapa é uma organização diferente.
-Nota de escopo `cliente` carrega padrão técnico — nunca dado de negócio, credencial
-ou informação identificável do cliente.
+Nota de escopo `cliente` carrega padrão técnico. Dado de negócio só entra com
+`cliente_final` (acima). Credencial não entra em nota nenhuma.
 
 ## 4. Projeto novo
 
