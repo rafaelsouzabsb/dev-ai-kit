@@ -6,6 +6,14 @@ repetidos, as regras e a configuração do Copilot.
 Faça antes os passos 1 a 3 do [`LEIA-ME.md`](LEIA-ME.md) (kit atualizado, workspace e Fase 1). Na
 Fase 1, a linha `COFRE =` leva o caminho do cofre que já existe, com `/`.
 
+Antes de começar, confira duas opções abaixo do campo de mensagem do Copilot:
+
+- **Permissões:** use **Manual permissions**, não **Allow all**, que executa sem perguntar.
+- **Modelo:** escolha pelo nome um modelo menor. O rodapé da resposta mostra quem respondeu e quantos
+  créditos gastou.
+
+**Só quer trocar o hook?** Vá direto à [seção 6](#6-trocar-só-o-hook).
+
 Mande um envio por vez, na mesma conversa da Fase 1, e espere terminar antes do próximo. Se a
 conversa for outra, acrescente ao prompt a linha `COFRE = <caminho do cofre>`.
 
@@ -46,7 +54,8 @@ CLIENTES = os que já estão nas instruções instaladas; me mostre a lista ante
 Não altere, mova nem apague notas ou índices. Mostre o antes e o depois de cada arquivo e espere o meu sim.
 ```
 
-Se o "antes" tiver uma regra que você escreveu nesta máquina, peça para mantê-la.
+Se o "antes" tiver uma regra que você escreveu nesta máquina, ela fica **junto** com o texto novo do
+kit, não no lugar dele. Confira se as duas aparecem no "depois".
 
 ## 4. Envio 3: ajuste
 
@@ -72,10 +81,28 @@ Ajuste também o "git.addAICoAuthor" para "off" nas configurações do usuário 
 Feche **todas** as janelas do VS Code, abra de novo e, numa conversa nova, envie:
 
 ```text
-Sem abrir arquivo nem usar ferramenta: o bloco <segundo-cerebro> está no seu contexto? Quais índices ele lista?
+Sem abrir arquivo nem usar ferramenta: o bloco <segundo-cerebro> está no seu contexto? Quais índices ele lista? Alguma palavra dele chegou com o caractere U+FFFD no lugar do acento?
 ```
 
-O certo é listar os seis `ÍNDICE - ...`; o `ÍNDICE MESTRE` pode aparecer também. Se não listar, siga o
-passo 5 do [`LEIA-ME.md`](LEIA-ME.md).
+O certo é listar os seis `ÍNDICE - ...`, sem nenhuma palavra corrompida; o `ÍNDICE MESTRE` pode
+aparecer também. Se não listar, siga o passo 5 do [`LEIA-ME.md`](LEIA-ME.md). Se listar com acento
+corrompido, o hook é o antigo: siga a seção 6.
 
 Quando tudo estiver certo e em uso há alguns dias, apague a cópia do cofre, se quiser.
+
+## 6. Trocar só o hook
+
+O hook publicado até 27/12/2026 corrompia acentos em máquina com o PowerShell no modo restrito
+(`ConstrainedLanguage`). As notas não são afetadas, só o que o Copilot lê no início da conversa.
+
+1. No navegador, abra o [`hooks-sem-script.json`](hooks-sem-script.json) no GitHub, clique em
+   **Download raw file** e salve na pasta `maquina-restrita` do kit, por cima do antigo.
+2. Envie ao Copilot:
+
+   ```text
+   Refaça o ~/.copilot/hooks/segundo-cerebro.json a partir do maquina-restrita/hooks-sem-script.json do kit, trocando __COFRE__ pelo mesmo caminho que está no arquivo atual, nas duas vezes. Não mude mais nada. Mostre o antes e o depois e espere o meu sim.
+   ```
+
+3. No "depois", confira: `chcp` e `OutputEncoding` não aparecem mais, e `ToCharArray` aparece duas
+   vezes.
+4. Repita o teste da seção 5.

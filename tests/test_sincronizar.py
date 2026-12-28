@@ -763,8 +763,9 @@ class DisparoDoEnvio(Estacoes):
 
     def falso(self, segundos):
         marca = os.path.join(self.tmp, "marca.txt")
-        escrever(self.tmp, "falso.py", "import sys, time\ntime.sleep(%s)\n"
-                 "open(%r, 'w').write(' '.join(sys.argv[1:]))\n" % (segundos, marca))
+        escrever(self.tmp, "falso.py", "import os, sys, time\ntime.sleep(%s)\n"
+                 "with open(%r, 'w') as f:\n    f.write(' '.join(sys.argv[1:]))\n"
+                 "os.replace(%r, %r)\n" % (segundos, marca + ".tmp", marca + ".tmp", marca))
         return os.path.join(self.tmp, "falso.py"), marca
 
     def test_disparo_nao_segura_quem_chamou(self):

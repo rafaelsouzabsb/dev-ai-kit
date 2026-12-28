@@ -211,7 +211,8 @@ Depois de trocar, procure `{{` no arquivo gravado: não pode sobrar nenhum.
 
 **Passo 1. `_SISTEMA` do cofre.** Copie cada arquivo de `cofre/_SISTEMA/` do repositório
 para `<COFRE>/_SISTEMA/`, mantendo as subpastas (`TEMPLATES/`), com os marcadores
-trocados.
+trocados. No `PROTOCOLO.md`, deixe de fora as seções 8 ("Como a automação funciona") e 9 ("Grupos de
+cor do grafo"): descrevem os hooks em Python e o Obsidian, que esta máquina não tem.
 
 **Passo 2. Esqueleto do cofre.** Só o que faltar; nunca sobrescreva índice existente.
 
@@ -301,7 +302,15 @@ Os blocos entre `<!-- segundo-cerebro:inicio -->` e `<!-- segundo-cerebro:fim --
 Eles mandam ler os índices no início e registrar no fim, e continuam valendo se os hooks do
 Passo 3a não rodarem.
 
-Nas duas cópias, troque o parágrafo "Token e senha", que depende do `segredo.py` (Python), por:
+Nas duas cópias, troque a seção 8 ("Regras de código"), que só aponta para dois arquivos, pelo texto
+deles: `REGRAS-TRABALHO.md` e `REGRAS-CODIGO.md`, sem o "Histórico" e sem a tabela "Onde moram as
+outras regras globais". Embutida, a regra chega em toda conversa; por endereço, depende de o agente
+abrir o arquivo.
+
+Frase escrita nesta máquina, que não vem do kit, fica: acrescente o texto novo ao lado dela, sem
+trocar um pelo outro. Se os dois se contradisserem, pergunte.
+
+Nas duas cópias, troque também o parágrafo "Token e senha", que depende do `segredo.py` (Python), por:
 
 ```markdown
 **Token e senha:** nunca peça token ou senha no chat e nunca imprima o valor. Peça que o usuário
@@ -443,6 +452,9 @@ pelo Explorer e pelo VS Code:
      `%USERPROFILE%\.copilot\agents\`;
    - `cofre\_SISTEMA\AGENTS-CODEX.md` para `%USERPROFILE%\.copilot\copilot-instructions.md`
      (copiar e renomear).
+
+   Depois, faça à mão os cortes e trocas dos Passos 1 e 3 da Parte 3: seções 8 e 9 do
+   `PROTOCOLO.md`, seção 8 e parágrafo "Token e senha" das instruções.
 2. **Trocar os marcadores.** No VS Code, com o workspace da Parte 2, use **Replace in
    Files** (`Ctrl+Shift+H`) com "files to include" apontando para a pasta do cofre e para
    `.copilot`, uma vez por marcador da tabela da Parte 3. Confira com uma busca por `{{`.

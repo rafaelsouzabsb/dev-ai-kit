@@ -66,8 +66,12 @@ class Execucao(unittest.TestCase):
              self.prefixo + self.hooks[evento][0]["powershell"]],
             input=json.dumps({"sessionId": sessao, "cwd": self.repo}).encode("utf-8"),
             cwd=self.repo, env=dict(os.environ, TEMP=self.temp),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+            # Console proprio, na pagina de codigo do Windows: o herdado pode ja estar em UTF-8 e
+            # esconder acento corrompido.
+            creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual(b"", r.stderr)
+        self.assertEqual([], [b for b in bytearray(r.stdout) if b > 126])
         return json.loads(r.stdout.decode("utf-8"))
 
     def test_injeta_os_indices_com_acento(self):
@@ -81,7 +85,9 @@ class Execucao(unittest.TestCase):
         self.rodar("sessionStart")
         self.assertEqual({}, self.rodar("agentStop"))
         gravar(os.path.join(self.repo, "a.txt"), u"dois\n")
-        self.assertEqual("block", self.rodar("agentStop")["decision"])
+        cobranca = self.rodar("agentStop")
+        self.assertEqual("block", cobranca["decision"])
+        self.assertIn(self.cofre.replace("\\", "/"), cobranca["reason"])
         self.assertEqual({}, self.rodar("agentStop"))
 
     def test_nao_cobra_quando_uma_nota_mudou(self):

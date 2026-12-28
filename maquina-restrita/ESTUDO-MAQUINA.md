@@ -124,8 +124,10 @@ Cinco tarefas curtas, duas vezes cada, em três cenários, num projeto fictício
 | **C** | o mesmo de B, mais os hooks, que entregam os índices e cobram o registro |
 
 **Custo:** 30 execuções. No ensaio feito em outra máquina, com o Sonnet 5.5, cada uma gastou de 4 a
-8 créditos, e a cobrança do registro somou uma requisição às execuções em que disparou. Confira a
-sua cota antes; o número que vale é o do seu resultado.
+8 créditos, e a cobrança do registro somou uma requisição às execuções em que disparou. Modelo
+grande com esforço alto custa muito mais: no uso real, uma única resposta do Fable 5.1 em High passou
+de 90 créditos. Meça com um modelo menor, confira a sua cota antes e use o ensaio para estimar o
+total.
 
 Cada execução usa uma pasta de configuração própria (`COPILOT_HOME`). A configuração real em
 `~/.copilot` não é tocada.
