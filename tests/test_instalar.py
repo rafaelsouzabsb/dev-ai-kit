@@ -671,6 +671,7 @@ class Publicar(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remoto], check=True)
         # nome gerado na hora: um nome fixo estaria escrito neste arquivo, que vai no pacote
         self.m = {"nome": "N" + uuid.uuid4().hex[:10], "clientes": {}, "sim": True}
+        self.releases, self.erro_na_release = [], None
         self.silencio = io.StringIO()
         sys.stdout, self.antigo = self.silencio, sys.stdout
 
@@ -679,7 +680,15 @@ class Publicar(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def publicar(self, m=None):
-        return instalar.publicar(m or self.m, url=self.remoto, autor=self.AUTOR, testar=False)
+        return instalar.publicar(m or self.m, url=self.remoto, autor=self.AUTOR, testar=False,
+                                 release=self.release)
+
+    def release(self, url, nome, sha, notas):
+        if self.erro_na_release:
+            return self.erro_na_release
+        self.git("tag", nome, sha)
+        self.releases.append((nome, sha, notas))
+        return None
 
     def git(self, *args):
         return subprocess.check_output(["git", "--git-dir", self.remoto] + list(args)).decode("utf-8")
@@ -768,6 +777,59 @@ class Publicar(unittest.TestCase):
         self.assertEqual(self.publicar(), 1)
         self.assertIn("KIT_PLUGIN_VERSAO", self.silencio.getvalue())
         self.assertEqual(self.git("rev-parse", "main"), topo)
+
+    def test_cada_publicacao_ganha_release_no_commit_dela(self):
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        tag = self.git("rev-parse", instalar.KIT_PLUGIN_REF + "^{commit}")
+        self._commit_no_publico("sobra.txt", "fora do plugin\n")
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        self.assertEqual(self.publicar(), 0, "sem mudanca nao cria outra")
+        (a, _, notas_a), (b, sha, notas_b) = self.releases
+        self.assertRegex(a, r"^kit-\d{4}\.\d\d\.\d\d$")
+        self.assertNotEqual(a, b)
+        self.assertEqual(sha, self.git("rev-parse", "main").strip())
+        self.assertIn(instalar.KIT_PLUGIN_REF + " (versão nova)", notas_a)
+        self.assertIn(instalar.KIT_PLUGIN_REF + " (sem mudança)", notas_b)
+        self.assertEqual(self.git("rev-parse", instalar.KIT_PLUGIN_REF + "^{commit}"), tag)
+
+    def test_release_que_falhou_sai_na_vez_seguinte_sem_commit_novo(self):
+        self.erro_na_release = "sem rede"
+        self.assertEqual(self.publicar(), 1)
+        self.assertIn("sem rede", self.silencio.getvalue())
+        self.erro_na_release = None
+        self.assertEqual(self.publicar(), 0, self.silencio.getvalue())
+        self.assertEqual(len(self.releases), 1)
+        self.assertEqual(self.git("rev-list", "--count", "main").strip(), "1")
+
+    def test_nome_da_release_no_mesmo_dia_ganha_numero(self):
+        nome = instalar.nome_da_release
+        self.assertEqual(nome([], "2026.12.28"), "kit-2026.12.28")
+        self.assertEqual(nome(["kit-2026.12.28", "v1.0.0"], "2026.12.28"), "kit-2026.12.28.2")
+        self.assertEqual(nome(["kit-2026.12.28", "kit-2026.12.28.2"], "2026.12.28"),
+                         "kit-2026.12.28.3")
+
+    def test_notas_trazem_os_assuntos_novos_sem_dado_pessoal(self):
+        fonte = os.path.join(self.tmp, "fonte")
+        subprocess.run(["git", "init", "-q", "-b", "main", fonte], check=True)
+        g = ["git", "-C", fonte, "-c", "user.name=x", "-c", "user.email=x@x"]
+
+        def commit(assunto):
+            subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", assunto + "\n\ncorpo"],
+                           check=True)
+            return subprocess.check_output(g + ["rev-parse", "--short", "HEAD"]).decode().strip()
+        velho = commit("antigo")
+        commit("Primeira mudança")
+        commit("Ajuste para o Fulano")
+        novo = commit("Segunda")
+        publico = os.path.join(self.tmp, "publico")
+        subprocess.run(["git", "init", "-q", "-b", "main", publico], check=True)
+        p = ["git", "-C", publico, "-c", "user.name=x", "-c", "user.email=x@x"]
+        subprocess.run(p + ["commit", "-q", "--allow-empty", "-m",
+                            instalar.COMMIT_PUBLICO % velho], check=True)
+        with mock.patch.object(instalar, "REPO", fonte):
+            self.assertEqual(instalar.mudancas_da_release(p, novo, ["Fulano"]),
+                             ["Primeira mudança", "Segunda"])
+            self.assertEqual(instalar.mudancas_da_release(p, velho, []), [])
 
     def test_dado_pessoal_impede_a_publicacao(self):
         self.assertEqual(self.publicar(dict(self.m, nome="Superpowers")), 1)

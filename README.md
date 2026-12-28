@@ -150,7 +150,7 @@ Todos são opções do `python instalar.py`. Sem opção, ele só mostra o que f
 | `--doctor` | Confere a máquina item a item, só leitura; sai 1 se houver FALHA. Ver [Doctor](guia/referencia.md#doctor). |
 | `--rede` | Junto com `--doctor` ou `--aplicar`, liga o teste de rede dos MCP (Context7 e MarkItDown). Sem ele, só sai da máquina a consulta às versões publicadas do Superpowers (um `git ls-remote` no GitHub, limitado a 10 s). |
 | `--empacotar` | Gera um zip do kit para outra pessoa, sem dado pessoal. |
-| `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público, com a tag do plugin. |
+| `--publicar` | Leva o mesmo conteúdo do `--empacotar` para o repositório público, com a tag do plugin e uma release por publicação. |
 | `--plugin-local` | Junto com `--aplicar`, instala o plugin `dev-ai-kit` do próprio clone, sem tag, para provar uma mudança antes de publicar. |
 | `--publicar-web` | Publica no gist os scripts de `web/`. |
 

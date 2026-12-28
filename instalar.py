@@ -2026,6 +2026,11 @@ def preparar_pacote(pasta):
         shutil.rmtree(os.path.join(pasta, "web"))
 
 
+def termos_no_texto(texto, termos):
+    plano = texto.replace("\\", "/").lower()
+    return [t for t in termos if re.search(r"(?<!\w)%s(?!\w)" % re.escape(t.lower()), plano)]
+
+
 def achar_pessoais(pasta, termos):
     achados = []
     for raiz, _, arquivos in os.walk(pasta):
@@ -2034,12 +2039,11 @@ def achar_pessoais(pasta, termos):
                 continue  # o aviso de copyright leva o nome do autor por definicao
             p = os.path.join(raiz, a)
             try:
-                plano = ler(p).replace("\\", "/").lower()
+                texto = ler(p)
             except Exception:
                 continue
-            for t in termos:
-                if re.search(r"(?<!\w)%s(?!\w)" % re.escape(t.lower()), plano):
-                    achados.append("%s: %s" % (os.path.relpath(p, pasta), t))
+            for t in termos_no_texto(texto, termos):
+                achados.append("%s: %s" % (os.path.relpath(p, pasta), t))
     return achados
 
 
@@ -2191,11 +2195,56 @@ def conteudo_do_plugin(git, ref=None):
     return arquivos
 
 
-def publicar(m, url=None, autor=None, testar=True):
+COMMIT_PUBLICO = "Versao gerada do commit %s do kit"
+RELEASE_PREFIXO = "kit-"
+
+
+def nome_da_release(tags, hoje=None):
+    """kit-AAAA.MM.DD; da segunda publicacao do dia em diante, com .2, .3..."""
+    base = RELEASE_PREFIXO + (hoje or time.strftime("%Y.%m.%d"))
+    nome, n = base, 1
+    while nome in tags:
+        n += 1
+        nome = "%s.%d" % (base, n)
+    return nome
+
+
+def mudancas_da_release(git, commit, termos):
+    """Assuntos dos commits do kit desde a publicacao anterior. O historico do kit e privado:
+    so sai o assunto, e o que citar dado pessoal fica de fora."""
+    log = subprocess.run(git + ["log", "--format=%s", "HEAD"], capture_output=True, timeout=120,
+                         env=AMBIENTE_SUB).stdout.decode("utf-8", "replace")
+    publicados = re.findall(r"(?m)^%s$" % (COMMIT_PUBLICO % "([0-9a-f]+)"), log)
+    anterior = next((c for c in publicados if c != commit), None)
+    if not anterior:
+        return []
+    r = subprocess.run(["git", "-C", REPO, "log", "--no-merges", "--reverse", "--format=%s",
+                        "%s..%s" % (anterior, commit)], capture_output=True, timeout=120,
+                       env=AMBIENTE_SUB)
+    if r.returncode != 0:
+        return []
+    return [a for a in r.stdout.decode("utf-8", "replace").splitlines()
+            if a and not termos_no_texto(a, termos)]
+
+
+def criar_release(url, nome, sha, notas):
+    """Release com a tag dela no commit publicado. Devolve o erro, ou None se deu certo."""
+    try:
+        r = subprocess.run(["gh", "release", "create", nome, "--repo", re.sub(r"\.git$", "", url),
+                            "--target", sha, "--title", nome, "--notes-file", "-"],
+                           input=notas, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=120, env=AMBIENTE_SUB)
+    except Exception as e:
+        return str(e)
+    return None if r.returncode == 0 else (r.stderr.strip() or "gh saiu com %d" % r.returncode)
+
+
+def publicar(m, url=None, autor=None, testar=True, release=criar_release):
     """Leva o pacote do ultimo commit para o repositorio publico: mesmas checagens do
     --empacotar, espelho num clone temporario, um commit por versao e push. O plugin vai
     junto na tag v<KIT_PLUGIN_VERSAO>, que as maquinas instalam: tag existente com outro
-    conteudo de plugin e recusada, senao a maquina na tag antiga nunca recebe a mudanca."""
+    conteudo de plugin e recusada, senao a maquina na tag antiga nunca recebe a mudanca.
+    Cada publicacao ganha uma release kit-<data>, que nao mexe na tag do plugin."""
     import tempfile
     if not url:
         dono = dono_do_remoto()
@@ -2235,21 +2284,34 @@ def publicar(m, url=None, autor=None, testar=True):
             return 1
         sem_mudanca = not subprocess.check_output(git + ["status", "--porcelain"], timeout=120,
                                                   env=AMBIENTE_SUB).strip()
-        if sem_mudanca and tem_tag:
+        tem_release = sem_mudanca and bool(subprocess.check_output(
+            git + ["tag", "--points-at", "HEAD", "--list", RELEASE_PREFIXO + "*"], timeout=60,
+            env=AMBIENTE_SUB).strip())
+        if sem_mudanca and tem_tag and tem_release:
             print("  ok     %s ja tem o conteudo do commit %s; nada a publicar" % (url, commit))
             return 0
         if sem_mudanca:
-            print("  %s ja tem o conteudo do commit %s; falta a tag %s" % (url, commit, tag))
+            print("  %s ja tem o conteudo do commit %s; falta %s" % (url, commit, " e ".join(
+                (["a tag " + tag] if not tem_tag else []) +
+                (["a release"] if not tem_release else []))))
         else:
             print(subprocess.check_output(git + ["diff", "--cached", "--stat"], timeout=120,
                                           env=AMBIENTE_SUB).decode("utf-8", "replace").rstrip())
         print("  autor  %s <%s>, %d termos pessoais verificados" % (autor[0], autor[1], len(termos)))
         print("  plugin %s" % (("tag %s mantida" % tag) if tem_tag else ("tag %s nova" % tag)))
+        tags = subprocess.check_output(git + ["tag"], timeout=60,
+                                       env=AMBIENTE_SUB).decode("utf-8", "replace").split()
+        nome = nome_da_release(tags)
+        notas = "".join("- %s\n" % a for a in mudancas_da_release(git, commit, termos))
+        notas += "%sPlugin: %s%s\n" % ("\n" if notas else "", tag,
+                                       " (sem mudança)" if tem_tag else " (versão nova)")
+        if not tem_release:
+            print("  release %s:\n    %s" % (nome, notas.strip().replace("\n", "\n    ")))
         if not (m.get("sim") or sim("Publicar em %s?" % url, False)):
             print("Nada foi publicado.")
             return 0
         if not sem_mudanca:
-            subprocess.run(git + ["commit", "-q", "-m", "Versao gerada do commit %s do kit" % commit],
+            subprocess.run(git + ["commit", "-q", "-m", COMMIT_PUBLICO % commit],
                            check=True, capture_output=True, timeout=120, env=AMBIENTE_SUB)
         refs = ["HEAD:main"]
         if not tem_tag:
@@ -2265,6 +2327,15 @@ def publicar(m, url=None, autor=None, testar=True):
             return 1
         print("  ok     publicado em %s (commit %s do kit%s)"
               % (url, commit, "" if tem_tag else ", tag " + tag))
+        if not tem_release:
+            sha = subprocess.check_output(git + ["rev-parse", "HEAD"], timeout=60,
+                                          env=AMBIENTE_SUB).decode("ascii").strip()
+            erro = release(url, nome, sha, notas)
+            if erro:
+                falha("o conteudo foi publicado, mas a release %s nao saiu; rode --publicar de"
+                      " novo:\n%s" % (nome, erro))
+                return 1
+            print("  ok     release %s" % nome)
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
