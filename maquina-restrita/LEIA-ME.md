@@ -10,6 +10,7 @@ script PowerShell, use antes o [`guia/copilot-sem-python.md`](../guia/copilot-se
 | Arquivo | Para quê |
 |---|---|
 | `LEIA-ME.md` | este passo a passo |
+| [`ATUALIZAR.md`](ATUALIZAR.md) | atualizar a máquina que já tem o kit e um cofre, sem perder notas |
 | [`INSTALACAO-MANUAL.md`](INSTALACAO-MANUAL.md) | instalar o kit sem script, pelo Copilot ou à mão |
 | [`ESTUDO-MAQUINA.md`](ESTUDO-MAQUINA.md) | diagnosticar a máquina, ajustar e medir o ganho do segundo cérebro |
 | [`comandos.txt`](comandos.txt) | os comandos da instalação, para copiar no Bloco de Notas |
@@ -20,7 +21,11 @@ script PowerShell, use antes o [`guia/copilot-sem-python.md`](../guia/copilot-se
 **Por onde começar**
 
 - **Kit ainda não instalado:** faça os passos 1 e 2, siga o `INSTALACAO-MANUAL.md` e volte ao passo 5.
-- **Kit já instalado:** siga todos os passos, na ordem.
+- **Kit ou cofre já instalado:** não exclua nada. Faça os passos 1 a 3 e siga o [`ATUALIZAR.md`](ATUALIZAR.md)
+  no lugar dos passos 4 e 5.
+
+**Não consegue copiar de outro computador para esta máquina?** Se ela abre o GitHub, abra este
+arquivo no navegador dela e copie os prompts de lá.
 
 Rode os comandos de terminal na pasta raiz do repositório. Nos exemplos, troque
 `D:/segundo-cerebro` pelo caminho do seu cofre.
