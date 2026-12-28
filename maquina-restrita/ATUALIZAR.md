@@ -76,6 +76,21 @@ Se faltar a configuração do commit sem atribuição no VS Code, acrescente:
 Ajuste também o "git.addAICoAuthor" para "off" nas configurações do usuário do VS Code.
 ```
 
+Se o Copilot abrir as páginas no navegador integrado do VS Code em vez do Playwright, primeiro
+teste o Playwright:
+
+```text
+Abra http://localhost:4200 usando só a ferramenta browser_navigate do servidor MCP playwright. Não use o navegador integrado do VS Code. Se a ferramenta não existir ou falhar, pare e me mostre o erro.
+```
+
+Só se abrir uma janela separada do Chrome ou do Edge, desligue o integrado para o agente:
+
+```text
+Acrescente "workbench.browser.enableChatTools": false nas configurações do usuário do VS Code. Mostre o antes e o depois e espere o meu sim.
+```
+
+Se o Playwright falhar, não desligue: o integrado é a reserva.
+
 ## 5. Testar os hooks
 
 Feche **todas** as janelas do VS Code, abra de novo e, numa conversa nova, envie:

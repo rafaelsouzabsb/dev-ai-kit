@@ -397,6 +397,12 @@ servidores no próprio `mcp.json` do usuário, peça ao usuário para conferir e
 **Configure Tools** se aparecem; se não, ele abre **MCP: Open User Configuration** e cola
 os mesmos servidores, com o `env` (o **MCP: Add Server** não pergunta o ambiente).
 
+**Passo 6a. Playwright no lugar do navegador integrado.** Só depois de o Playwright abrir uma
+página a partir do chat do VS Code. O Copilot prefere o navegador integrado enquanto as
+ferramentas dele estiverem ligadas. Peça ao usuário para abrir **Preferences: Open User Settings
+(JSON)** e acrescentar `"workbench.browser.enableChatTools": false`. Se o Playwright não
+funcionar nesta máquina, não mexa: o integrado é a reserva.
+
 **Passo 7. Commit sem atribuição.**
 
 - Mescle `"includeCoAuthoredBy": false` em `~/.copilot/settings.json`, criando o arquivo

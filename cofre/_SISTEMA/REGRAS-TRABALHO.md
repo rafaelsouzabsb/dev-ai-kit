@@ -4,7 +4,7 @@ escopo: global
 cliente: [todos]
 tags: [regras, trabalho, claude-code, codex]
 criado: 2026-10-11
-atualizado: 2026-10-11
+atualizado: 2026-12-28
 ---
 
 # 🧭 REGRAS DE TRABALHO: Claude Code e Codex
@@ -21,6 +21,11 @@ Regra de repositório vence esta nota, como em [[REGRAS-CODIGO]].
 - **Verificação local roda sem pedir:** build, typecheck e testes locais.
 - **Peça confirmação antes de:** migrations, qualquer execução que grave em banco ou
   em sistema externo, e automações demoradas ou em ambiente compartilhado.
+- **Navegador é o Playwright MCP:** para abrir, testar ou validar tela, use as
+  ferramentas `browser_*` do servidor `playwright`, mesmo que elas precisem ser
+  carregadas antes. O navegador embutido da ferramenta (Claude, Codex, Cursor, VS Code)
+  só entra quando o Playwright não existir ou não funcionar na máquina; nesse caso,
+  avise e diga o motivo.
 - **Siga a arquitetura já existente** no projeto (Clean Architecture/DDD quando houver).
 
 O que é exclusivo de uma ferramenta (o modo orquestrador e os subagentes do Claude

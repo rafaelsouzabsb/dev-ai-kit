@@ -231,7 +231,15 @@ function Configs-Json {
     Json-Alvo (Join-Path $Copilot 'settings.json') 'copilot/settings.json' {
         param($d); Definir $d 'includeCoAuthoredBy' $false $false } $true
     Json-Alvo $VscodeSettings 'vscode/settings.json' {
-        param($d); Definir $d 'git.addAICoAuthor' 'off' $false } $false
+        param($d)
+        Definir $d 'git.addAICoAuthor' 'off' $false
+        # sem o Playwright, o navegador integrado e o unico do agente
+        $mcpVscode = Join-Path (Split-Path $VscodeSettings) 'mcp.json'
+        if ((Test-Path -LiteralPath $mcpVscode) -and
+            ([IO.File]::ReadAllText($mcpVscode)).Contains('@playwright/mcp')) {
+            Definir $d 'workbench.browser.enableChatTools' $false $false
+        }
+    } $false
 }
 
 # --------------------------------------------------------------- cofre

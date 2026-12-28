@@ -966,6 +966,30 @@ class CursorECopilot(EdicaoNaMaquina):
         self.assertIn("outro", mcp["mcpServers"])
         self.assertIn("playwright", mcp["mcpServers"])
 
+    def test_navegador_do_vscode_so_desliga_com_o_playwright_la(self):
+        m = dict(SEM_COFRE, forcar=False, ferramentas={"copilot"})
+        chave = "workbench.browser.enableChatTools"
+        instalar.gravar(instalar.VSCODE_SETTINGS, "{}")
+
+        def vscode():
+            return json.loads([t for _, r, t in instalar.configs_json(m)
+                               if r == "vscode/settings.json"][0])
+        self.assertNotIn(chave, vscode())
+        instalar.gravar(os.path.join(os.path.dirname(instalar.VSCODE_SETTINGS), "mcp.json"),
+                        '{ // do usuario\n "servers": {"pw": {"args": ["@playwright/mcp@1"]}}}')
+        self.assertIs(vscode()[chave], False)
+
+    def test_navegador_do_claude_negado_so_com_o_playwright(self):
+        s = {"permissions": {"deny": ["Read(x)"]}}
+        for _ in range(2):
+            instalar.navegador_embutido_claude(s, True)
+        self.assertEqual(s["permissions"]["deny"], ["Read(x)", "mcp__Claude_Browser"])
+        instalar.navegador_embutido_claude(s, False)
+        self.assertEqual(s["permissions"]["deny"], ["Read(x)"])
+        vazio = {}
+        instalar.navegador_embutido_claude(vazio, False)
+        self.assertEqual(vazio, {})
+
     def test_settings_do_vscode_com_comentario_fica_intacto(self):
         m = dict(SEM_COFRE, forcar=False, ferramentas={"copilot"})
         instalar.gravar(instalar.VSCODE_SETTINGS, '{\n  // comentario\n  "a": 1\n}\n')
@@ -1081,6 +1105,14 @@ class InstaladorCopilotPowerShell(EdicaoNaMaquina):
         self.assertNotIn("  novo ", segunda, "segunda vez nao muda nada")
         self.assertNotIn("  muda ", segunda, "segunda vez nao muda nada")
         self.assertEqual(instalar.configs_json(m), [], "o Python ve os JSONs como em dia")
+
+    def test_navegador_do_vscode_igual_ao_python(self):
+        instalar.gravar(instalar.VSCODE_SETTINGS, "{}")
+        instalar.gravar(os.path.join(os.path.dirname(instalar.VSCODE_SETTINGS), "mcp.json"),
+                        '{"servers": {"playwright": {"args": ["@playwright/mcp@0.0.86"]}}}')
+        self.rodar("-SemCofre", "-Aplicar")
+        vscode = json.loads(instalar.ler(instalar.VSCODE_SETTINGS))
+        self.assertIs(vscode["workbench.browser.enableChatTools"], False)
 
     def test_pastas_dos_clientes_vao_para_o_maquina_json(self):
         cofre = os.path.join(self.tmp, "cofre").replace("\\", "/")

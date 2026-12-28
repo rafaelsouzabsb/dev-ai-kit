@@ -877,6 +877,25 @@ def avisar_chaves_mantidas(settings, mantidas):
               " e vence a chave de cima; o kit nao mexe nele (seletor do app)" % len(por_modelo))
 
 
+NAVEGADOR_EMBUTIDO = "mcp__Claude_Browser"
+
+
+def playwright_no_claude():
+    return "playwright" in ler_json(CLAUDE_JSON, {}).get("mcpServers", {})
+
+
+def navegador_embutido_claude(settings, bloquear):
+    """Nega ao Claude o navegador do app. Sem o Playwright a regra sai: o embutido e a reserva."""
+    perms = settings.get("permissions", {})
+    deny = [r for r in perms.get("deny", []) if r != NAVEGADOR_EMBUTIDO]
+    if bloquear:
+        deny.append(NAVEGADOR_EMBUTIDO)
+    if deny:
+        settings.setdefault("permissions", {})["deny"] = deny
+    else:
+        perms.pop("deny", None)
+
+
 def settings_mesclado(m):
     s = ler_json(SETTINGS)
     novo = json.loads(json.dumps(s))
@@ -910,6 +929,7 @@ def settings_mesclado(m):
         {"type": "command", "command": cmd_python(os.path.join(GUARDADIR, "guarda.py")),
          "shell": "bash", "timeout": 10}]})
     hooks["PreToolUse"] = grupos
+    navegador_embutido_claude(novo, playwright_no_claude())
     if not m["sc"]:
         return s, novo
     for evento, script, msg, limite, matcher, partes in (
@@ -1414,6 +1434,12 @@ def mcp_servidores(playwright=True):
     return s
 
 
+def playwright_no_vscode():
+    """O VS Code guarda os MCP no mcp.json dele, que aceita comentario: procura no texto."""
+    mcp = os.path.join(os.path.dirname(VSCODE_SETTINGS), "mcp.json")
+    return os.path.isfile(mcp) and "@playwright/mcp" in ler(mcp)
+
+
 def configs_json(m):
     """MCP e commit sem atribuicao no Cursor e no Copilot: (destino, rotulo, texto)."""
     saida = []
@@ -1437,8 +1463,11 @@ def configs_json(m):
     def copilot_atribuicao(d):
         d["includeCoAuthoredBy"] = False
 
-    def vscode_atribuicao(d):
+    def vscode(d):
         d["git.addAICoAuthor"] = "off"
+        # sem o Playwright, o navegador integrado e o unico do agente
+        if playwright_no_vscode():
+            d["workbench.browser.enableChatTools"] = False
 
     itens = []
     if tem(m, "cursor"):
@@ -1450,7 +1479,7 @@ def configs_json(m):
                    mcp(True), True),
                   (os.path.join(COPILOT, "settings.json"), "copilot/settings.json",
                    copilot_atribuicao, True),
-                  (VSCODE_SETTINGS, "vscode/settings.json", vscode_atribuicao, False)]
+                  (VSCODE_SETTINGS, "vscode/settings.json", vscode, False)]
     for destino, rotulo, alterar, criar in itens:
         texto = mesclar_json(destino, alterar, criar)
         if texto is not None:
@@ -2290,6 +2319,8 @@ def remover(m):
                 hooks[evento] = grupos
             else:
                 del hooks[evento]
+        if arq == SETTINGS:
+            navegador_embutido_claude(dados, False)
         backup(arq, rotulo)
         gravar(arq, json.dumps(dados, ensure_ascii=False, indent=2) + "\n")
         print("  saiu   hooks do kit de %s" % rotulo)
