@@ -4,7 +4,7 @@ escopo: global
 cliente: [todos]
 tags: [regras, trabalho, claude-code, codex]
 criado: 2026-10-11
-atualizado: 2027-01-01
+atualizado: 2027-01-02
 ---
 
 # 🧭 REGRAS DE TRABALHO: Claude Code e Codex
@@ -25,6 +25,9 @@ Regra de repositório vence esta nota, como em [[REGRAS-CODIGO]].
 - **Peça confirmação antes de:** aplicar migration; gravar em banco, dados ou estrutura,
   exceto o que os próprios testes criam; gravar em sistema externo; rodar automação em
   ambiente compartilhado ou que passe de 10 minutos.
+- **Limpeza entra no mesmo pedido:** ao pedir o ok para uma tarefa que cria cópia, base ou
+  pasta temporária, inclua na pergunta apagá-las no fim, citando cada uma pelo nome. Backup
+  não entra.
 - **Navegador é o Playwright MCP:** para abrir, testar ou validar tela, use as
   ferramentas `browser_*` do servidor `playwright`, mesmo que elas precisem ser
   carregadas antes. O navegador embutido da ferramenta (Claude, Codex, Cursor, VS Code)
