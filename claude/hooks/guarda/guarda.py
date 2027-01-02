@@ -127,6 +127,14 @@ OUTRO_COFRE = re.compile(r"(?<![\w-])(?:Get-Secret(?![\w-])"
 # nao da para saber qual segredo e.
 USO_SEGREDO = re.compile(r"""\bsegredo\.py["']?\s+["']?(usar|apagar)\b["']?[ \t]*["']?([^\s"']*)""",
                          re.I)
+# O script citado longe do verbo: caminho numa variavel ($s usar NOME) ou lista de argumentos
+# num python -c. Aqui o verbo pode ser so uma palavra do texto, entao quem decide e o nome e, quando
+# ele nao e fixo, o "--" que o `usar` exige depois dele.
+CITA_SEGREDO = re.compile(r"\bsegredo\.py\b", re.I)
+USO_INDIRETO = re.compile(r"""\b(usar|apagar)\b["']*[\s,;]+["'(]*([^\s"',;(){}\[\]&|]+|\{\w+|\$[({]\w+)"""
+                          r"""["')}]*(?:[\s,;]+["']*(--)(?=["'\s,;]))?""", re.I)
+ASPA_ESCAPADA = re.compile(r"[\\`]+(?=[\"'])")
+CONTINUACAO = re.compile(r"[\\`]\r?\n")
 NOME_SEGREDO = re.compile(r"[A-Z][A-Z0-9_]{0,63}", re.I)
 
 # .env e .env.<algo>, como palavra solta (src/.env, ".env", '.env.local'); foo.env,
@@ -188,6 +196,7 @@ def de_producao(nome):
 
 
 def motivo_segredo(cmd):
+    cmd = CONTINUACAO.sub(" ", cmd)
     if PASTA_SEGREDOS.search(cmd):
         return LEITURA_PASTA
     if OUTRO_COFRE.search(cmd):
@@ -199,6 +208,18 @@ def motivo_segredo(cmd):
             return "uso de segredo sem dizer qual"
         if de_producao(nome):
             return "uso de segredo de producao"
+    if CITA_SEGREDO.search(cmd):
+        for acao, nome, separador in USO_INDIRETO.findall(ASPA_ESCAPADA.sub("", cmd)):
+            # O segredo.py so aceita maiusculas: "usar token" e texto, ou variavel se vier o "--".
+            fixo = NOME_SEGREDO.fullmatch(nome) and nome == nome.upper()
+            producao = de_producao(nome) if fixo else None
+            if acao.lower() == "apagar":
+                if producao is not None or nome.startswith("$"):
+                    return "apagar segredo guardado"
+            elif separador and not fixo:
+                return "uso de segredo sem dizer qual"
+            elif producao:
+                return "uso de segredo de producao"
     return None
 
 

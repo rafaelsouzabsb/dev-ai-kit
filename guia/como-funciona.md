@@ -162,7 +162,7 @@ Nada é resolvido sozinho. O envio para, a sessão seguinte começa com o aviso 
 | `ENVIO ATRASADO`, `SEM SINCRONIZAR` | Falta de rede ou de login por mais de um dia. |
 | `NOTA SEM COMMIT` | O commit automático não consegue gravar, em geral por um `index.lock` esquecido. |
 
-O detector de credencial reconhece os formatos mais comuns, e só eles. Ele é a última barreira, não licença para gravar senha em nota.
+O detector de credencial reconhece os formatos mais comuns, e só eles. Ele lê também texto em UTF-16 e o texto solto dentro de anexo binário, mas não a mensagem do commit, o nome do arquivo nem o que está compactado dentro de um `.docx`, `.xlsx`, PDF ou `.zip`. Ele é a última barreira, não licença para gravar senha em nota.
 
 ### Espelho em outro disco
 
@@ -244,7 +244,7 @@ Um hook `PreToolUse` (`~/.claude/hooks/guarda/guarda.py`, matcher `Bash|PowerShe
 
 Você aprova na hora e o Claude segue. No modo auto a caixa também aparece, porque pergunta de hook não vai para o classificador (doc `hooks`).
 
-**Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Isso vale também para o cliente SQL: um verbo dentro de um `select` ou o nome do cliente numa mensagem de commit também perguntam. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), o `appsettings.*.json` (o agente lê o tempo todo, e perguntar a cada leitura viraria clique automático), `git switch --discard-changes`, `git stash drop`/`clear` e o `segredo.py` chamado por cópia com outro nome ou importado num `python -c`.
+**Falsos positivos e lacunas.** O hook procura no texto do comando inteiro, então também pergunta quando o padrão aparece só numa mensagem de commit ou num `echo`; o falso positivo custa um clique. Isso vale também para o cliente SQL: um verbo dentro de um `select` ou o nome do cliente numa mensagem de commit também perguntam. Pelo mesmo motivo, comando que só cita o `.env` sem lê-lo (`cp .env.example .env`, `--env-file .env`) também pergunta. Ficam de fora: busca recursiva que passa pelo `.env` sem nomeá-lo (`grep -r`, `findstr /s`, o `Grep` numa pasta), o `appsettings.*.json` (o agente lê o tempo todo, e perguntar a cada leitura viraria clique automático), `git switch --discard-changes`, `git stash drop`/`clear` e o `segredo.py` chamado por cópia com outro nome, com o nome montado em pedaços ou importado como módulo num `python -c`. Com o caminho do script numa variável (`$s usar NOME`), a guarda pergunta se o segredo é de produção ou se o nome não está escrito no comando. Também ficam de fora o `usar` guardado numa variável e o comando gravado num script que é rodado depois.
 
 **Regra que libera tudo vence a guarda.** Na CLI 2.1.81 em modo `-p`, com `--allowedTools Bash`, o hook respondeu `ask` e o comando rodou sem pergunta (medido em 2026-12-19; vale para todos os casos da guarda, não só os de segredo). Não libere `Bash` ou `PowerShell` por inteiro nas permissões. Versões mais novas não foram testadas.
 

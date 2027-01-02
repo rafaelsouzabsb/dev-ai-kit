@@ -1260,6 +1260,65 @@ class RevisaoDaTarefa4(Estacoes):
                 achados = [a["commit"] for a in sincronizar.credenciais_pendentes(self.a)]
                 self.assertIn(sha, achados)
 
+    def commit_bytes(self, rel, dados):
+        escrever(self.a, rel, "")
+        with io.open(os.path.join(self.a, rel), "wb") as f:
+            f.write(dados)
+        git(self.a, "add", "-A")
+        git(self.a, "commit", "-q", "-m", "bytes")
+
+    def test_arquivo_que_o_git_trata_como_binario_tambem_e_varrido(self):
+        texto = "nota\nconfig: %s\n" % self.TOKEN
+        casos = {"utf16.md": texto.encode("utf-16"), "utf16be.md": texto.encode("utf-16-be"),
+                 "misto.md": b"em utf-8\n" + texto.encode("utf-16-le"),
+                 "utf32.md": texto.encode("utf-32"),
+                 "campo.bin": b"nome\x00\x00" + self.TOKEN.encode("utf-16-le"),
+                 "dados.bin": b"\x00\x01nome\x00" + self.TOKEN.encode() + b"\x00fim"}
+        escrever(self.a, ".git/info/attributes", "marcado.md -diff\n")
+        casos["marcado.md"] = texto.encode("utf-8")
+        for nome, dados in casos.items():
+            with self.subTest(nome):
+                self.commit_bytes(nome, dados)
+                r = sincronizar.enviar(self.a)
+                self.assertEqual(r["motivo"], "credencial")
+                self.assertEqual([(a["arquivo"], a["tipo"]) for a in r["credencial"]],
+                                 [(nome, "token do GitHub")])
+                sincronizar.liberar(self.a, "HEAD")
+
+    def test_anexo_binario_comum_sobe(self):
+        self.commit_bytes("anexo.png", b"\x89PNG\r\n\x1a\n\x00" + bytes(range(256)) * 400)
+        self.assertEqual(sincronizar.enviar(self.a)["motivo"], "enviado")
+
+    def test_marcador_de_conflito_em_utf16_nao_sobe(self):
+        texto = "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> origin/main\n"
+        for cod in ("utf-16", "utf-16-le", "utf-8-sig"):
+            with self.subTest(cod):
+                self.commit_bytes("02/quebrada.md", texto.encode(cod))
+                self.assertEqual(sincronizar.enviar(self.a)["marcador"], ["02/quebrada.md"])
+
+    def test_varredura_sem_memoria_fica_registrada(self):
+        commit(self.a, "02/nova.md", "nova\n")
+        with mock.patch.object(sincronizar, "_ler_adicionadas", side_effect=MemoryError):
+            self.assertEqual(sincronizar.enviar(self.a)["motivo"], "erro-varredura")
+        self.assertEqual(sincronizar.ler_estado()["ultimo_erro"]["motivo"], "erro-varredura")
+
+    def test_commit_feito_durante_a_varredura_nao_sobe_sem_exame(self):
+        for alvo in ("credenciais_pendentes", "arquivos_com_marcador"):
+            with self.subTest(alvo):
+                varrido = commit(self.a, "02/%s.md" % alvo, "limpa\n")
+                real = getattr(sincronizar, alvo)
+
+                def varre_e_alguem_commita(*args):
+                    r = real(*args)
+                    commit(self.a, "02/vazou.md", "%s %s\n" % (alvo, self.TOKEN))
+                    return r
+                with mock.patch.object(sincronizar, alvo, varre_e_alguem_commita):
+                    self.assertEqual(sincronizar.enviar(self.a)["motivo"], "enviado")
+                self.assertEqual(self.remoto(), varrido)
+                r = sincronizar.enviar(self.a)
+                self.assertEqual((r["motivo"], self.remoto()), ("credencial", varrido))
+                git(self.a, "reset", "-q", "--hard", varrido)
+
     def test_diff_que_nao_da_para_ler_impede_o_envio(self):
         with self.assertRaises(sincronizar.VarreduraFalhou):
             list(sincronizar._ler_adicionadas("diff --git x x\n+++ x\n@@ -0,0 +1 @@\n+a\n"))

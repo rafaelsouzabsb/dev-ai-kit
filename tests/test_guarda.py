@@ -253,6 +253,42 @@ class Segredos(unittest.TestCase):
         dois = (base % "TESTE") + " && " + (base % "LOJA")
         self.assertTrue(self.decidir(chamada("Bash", command=dois)))
 
+    def test_script_chamado_de_forma_indireta(self):
+        formas = (
+            ("Bash", 's="$HOME/.claude/hooks/segredo/segredo.py"; python "$s" usar %s -- curl x'),
+            ("PowerShell", '$s = "$HOME/.claude/hooks/segredo/segredo.py"\npython $s usar %s -- curl x'),
+            ("Bash", "python segredo.py \\\n  usar %s -- curl x"),
+            ("PowerShell", "python segredo.py `\r\n  usar %s -- curl x"),
+            ("Bash", "python -c 'subprocess.run([\"python\", \"segredo.py\", \"usar\", \"%s\", \"--\"])'"),
+            ("Bash", r'python -c "run([\"python\", \"segredo.py\", \"usar\", \"%s\", \"--\", \"curl\"])"'),
+            ("PowerShell", 'python -c "run([`"segredo.py`", `"usar`", `"%s`", `"--`", `"curl`"])"'),
+            ("PowerShell", 'python -c "run([""segredo.py"", ""usar"", ""%s"", ""--"", ""curl""])"'),
+        )
+        for ferramenta, forma in formas:
+            for nome, pergunta in (("LOJA", True), ("$n", True), ("TESTE", False)):
+                with self.subTest(forma=forma, nome=nome):
+                    saida = self.decidir(chamada(ferramenta, command=forma % nome))
+                    self.assertEqual(bool(saida), pergunta, saida)
+        for cmd in ("s=segredo.py; python $s apagar TESTE", "s=segredo.py; python $s apagar LOJA; ls",
+                    "(s=segredo.py; python $s apagar LOJA)", "s=segredo.py; python $s usar LOJA",
+                    'n = "LOJA"\nrun(["python", "segredo.py", "usar", n, "--", "curl"])',
+                    'os.system(f"python {s} usar {n} -- curl")  # segredo.py',
+                    "set S=segredo.py & python %S% usar %N% -- curl"):
+            with self.subTest(cmd):
+                self.assertTrue(self.decidir(chamada("Bash", command=cmd)))
+
+    def test_falar_do_script_nao_pergunta(self):
+        for cmd in ("grep -n usar segredo.py", "cat segredo.py; echo usar isso depois",
+                    "git commit -m 'segredo.py: usar e apagar com prazo'",
+                    "git commit -m 'segredo.py: usar $HOME no caminho'",
+                    "git commit -m 'segredo.py: usar loja do cofre'",
+                    "f=segredo.py; grep -c usar \"$f\"", "rg -n 'usar $' segredo.py",
+                    "for f in segredo.py guarda.py; do grep -n usar $f; done",
+                    "python segredo.py usar TESTE -- pwsh -Command 'echo usar $env:TESTE'",
+                    "echo usar LOJA amanha"):
+            with self.subTest(cmd):
+                self.assertIsNone(self.decidir(chamada("Bash", command=cmd)))
+
     def test_segredo_de_teste_nao_libera_o_comando_de_risco(self):
         self.assertTrue(self.decidir(chamada(
             "Bash", command="python segredo.py usar TESTE -- git push --force")))

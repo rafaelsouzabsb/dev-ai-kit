@@ -30,8 +30,9 @@ PRAZO_ENVIAR = 20
 PRAZO_PRIMEIRO_ENVIO = 600
 PRAZO_BUSCA_LENTA = 120
 RENOVAR_A_CADA = 60
-# A configuracao de diff da maquina nao pode esconder linha da varredura.
-DIFF_FIXO = ("--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "--no-renames",
+# A configuracao de diff da maquina nao pode esconder linha da varredura. Sem o --text, o git
+# resume em "Binary files differ" o texto em UTF-16, que o PowerShell 5.1 grava por padrao.
+DIFF_FIXO = ("--text", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "--no-renames",
              "--src-prefix=a/", "--dst-prefix=b/")
 # Operacao local que grava (merge, checkout) nao pode morrer no meio: deixaria index.lock
 # ou arquivo pela metade. O prazo dela so protege contra git travado de vez.
@@ -88,7 +89,8 @@ def tipo_de_credencial(linha):
     for tipo, padrao in PADROES:
         if padrao.search(linha):
             return tipo
-    for m in URL_COM_SENHA.finditer(linha):
+    # O teste do "://" evita o custo quadratico do padrao numa linha enorme de anexo.
+    for m in URL_COM_SENHA.finditer(linha) if "://" in linha else ():
         if not m.group(1).startswith(MARCADOR):
             return "URL com senha"
     for m in SENHA_COM_VALOR.finditer(linha):
@@ -403,9 +405,18 @@ def _ler_adicionadas(diff):
             numero += 1
 
 
-def credenciais_pendentes(vault):
+def _tipo_na_linha(texto):
+    """O NUL pode ser metade de um caractere UTF-16 (tirar) ou o fim de um texto dentro de um
+    arquivo binario (separar): procura dos dois jeitos, e dos dois juntos."""
+    formas = [texto]
+    if "\0" in texto:
+        formas += [texto.replace("\0", ""), re.sub("\0{2,}", " ", texto).replace("\0", "")]
+    return next((t for t in map(tipo_de_credencial, formas) if t), None)
+
+
+def credenciais_pendentes(vault, local=REF_LOCAL):
     """Credencial nos commits que ainda nao subiram, commit a commit, sem o valor."""
-    faixa = "%s..%s" % (REF_REMOTA, REF_LOCAL) if _existe(vault, REF_REMOTA) else REF_LOCAL
+    faixa = "%s..%s" % (REF_REMOTA, local) if _existe(vault, REF_REMOTA) else local
     lista = _saida(vault, "rev-list", "--reverse", faixa)
     if lista is None:
         raise VarreduraFalhou(faixa)
@@ -415,22 +426,23 @@ def credenciais_pendentes(vault):
         if c in liberados:
             continue
         for arquivo, numero, texto in _linhas_adicionadas(vault, c):
-            tipo = tipo_de_credencial(texto)
+            tipo = _tipo_na_linha(texto)
             if tipo:
                 achados.append({"commit": c, "arquivo": arquivo, "linha": numero, "tipo": tipo})
     return achados
 
 
-def arquivos_com_marcador(vault):
+def arquivos_com_marcador(vault, local=REF_LOCAL):
     """Arquivos que subiriam com marcador de conflito. Olha o resultado, e nao commit a commit:
     corrigir num commit novo basta."""
     if not _existe(vault, REF_REMOTA):
         return []
-    r = _git(vault, PRAZO_LOCAL, "diff", *(DIFF_FIXO + (REF_REMOTA, REF_LOCAL)))
+    r = _git(vault, PRAZO_LOCAL, "diff", *(DIFF_FIXO + (REF_REMOTA, local)))
     if r is None or r[0]:
         raise VarreduraFalhou("marcador")
     achados = {}
     for arquivo, _, texto in _ler_adicionadas(r[1]):
+        texto = texto.replace("\0", "").lstrip("\ufeff\ufffd")  # o BOM vem antes do marcador
         if texto.startswith(("<<<<<<< ", ">>>>>>> ")):
             achados.setdefault(arquivo, set()).add(texto[0])
     return sorted(a for a, lados in achados.items() if len(lados) == 2)
@@ -461,20 +473,23 @@ def _enviar(vault, prazo):
             return p
         if not _existe(vault, REF_LOCAL):
             return _res(False, "sem-commit")
+        # O commit e fixado antes da varredura e e ele que sobe: o que outra sessao commitar
+        # daqui em diante fica para o proximo envio, que o examina.
+        local = (_saida(vault, "rev-parse", REF_LOCAL) or "").strip()
+        if not local:
+            return _res(False, "erro-varredura")
         try:
-            achados = credenciais_pendentes(vault)
-            marcados = arquivos_com_marcador(vault)
-        except VarreduraFalhou:
+            achados = credenciais_pendentes(vault, local)
+            marcados = arquivos_com_marcador(vault, local)
+        except (VarreduraFalhou, MemoryError):  # anexo gigante: sem isto, pararia sem aviso
             return _res(False, "erro-varredura")
         if achados:
             return _res(False, "credencial", credencial=achados, marcador=marcados)
         if marcados:
             return _res(False, "marcador", marcador=marcados)
-        local = (_saida(vault, "rev-parse", REF_LOCAL) or "").strip()
         if _existe(vault, REF_REMOTA) and local == (_saida(vault, "rev-parse", REF_REMOTA) or "").strip():
             return _res(True, "em-dia")
-        # O commit varrido, e nao a ref: um commit novo depois da varredura nao sobe sem ser
-        # varrido. Ref de destino explicita: so a main.
+        # Ref de destino explicita: so a main.
         if not _existe(vault, REF_REMOTA):
             prazo_push = PRAZO_PRIMEIRO_ENVIO
         r = _git(vault, prazo_push, "push", "-q", "--no-follow-tags", "origin",
