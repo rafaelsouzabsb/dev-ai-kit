@@ -27,7 +27,7 @@ IGNORAR = ("_SISTEMA", ".obsidian", "00 - ÍNDICES")
 PROTOCOLO = u"""<segundo-cerebro>
 MEMORIA DE LONGO PRAZO — ATIVA POR PADRAO.
 O usuario NUNCA vai pedir para voce consultar nem para registrar nada aqui. Isso e
-comportamento padrao, em toda tarefa, sem excecao. Nao pergunte se pode; apenas faca.
+comportamento padrao, em toda tarefa. Nao pergunte se pode; apenas faca.
 
 Cofre: {vault}
 Contexto desta sessao: cliente = {cliente}{cliente_final} | projeto = {projeto}
@@ -75,8 +75,7 @@ ESCOPO — como escolher:
   Padrao ou aprendizado TECNICO nasce `cliente` e FICA `cliente`. Voce NAO promove
   para `global` por conta propria — mesmo que pareca universal. Achou que vale em
   outro cliente? PROPONHA ao usuario e espere ele aprovar; so entao mude o escopo e
-  registre a promocao no "## Historico". Essa promocao aprovada e a metrica de que
-  o cofre paga o custo dele.
+  registre a promocao no "## Historico".
   Nasce `global` sem precisar de aprovacao apenas: preferencia do usuario, metodo de
   trabalho e ferramental da maquina (git, shell, Claude Code) — nada que descreva o
   sistema de um cliente.
@@ -108,7 +107,8 @@ Regras duras:
 - TITULO SEM : < > " / \\ | ? * (proibidos em nome de arquivo no Windows). No NTFS o
   ':' nao da erro: o texto vai para um fluxo escondido que o Obsidian e o git nao
   veem, e o arquivo fica com 0 bytes. Troque ':' por virgula.
-- LINKS: linke o projeto de origem e os temas relacionados de outros projetos.
+- LINKS: linke o projeto de origem e os temas relacionados de outros projetos, pelo
+  titulo, sem abrir nota de outro cliente.
 - Modelos em _SISTEMA/TEMPLATES/. Protocolo completo em _SISTEMA/PROTOCOLO.md.
 - Tarefa trivial sem valor duradouro: nao invente registro.
 </segundo-cerebro>

@@ -313,8 +313,14 @@ class Mesclas(unittest.TestCase):
         _, registro, mantidas = instalar.chaves_do_kit(
             {"autoCompactWindow": 750000, "idleCompaction": False},
             {"autoCompactWindow": 400000, "idleCompaction": False})
-        self.assertEqual(registro, {"autoCompactWindow": 400000, "idleCompaction": False})
+        self.assertEqual(registro, {"autoCompactWindow": 400000, "idleCompaction": False,
+                                    "language": "portuguese"})
         self.assertEqual(mantidas, [("autoCompactWindow", 750000, 400000)])
+
+    def test_idioma_em_portugues_sem_atropelar_a_maquina(self):
+        self.assertEqual(instalar.settings_mesclado(SEM_COFRE)[1]["language"], "portuguese")
+        instalar.gravar(instalar.SETTINGS, json.dumps({"language": "english"}))
+        self.assertEqual(instalar.settings_mesclado(COM_UM)[1]["language"], "english")
 
     def test_compactacao_por_ociosidade_desligada_sem_atropelar_a_maquina(self):
         self.assertIs(instalar.settings_mesclado(SEM_COFRE)[1]["idleCompaction"], False)
@@ -609,6 +615,7 @@ class Empacotar(unittest.TestCase):
                 regras = z.read("dev-ai-setup/cofre/_SISTEMA/REGRAS-CODIGO.md").decode("utf-8")
                 readme = z.read("dev-ai-setup/README.md").decode("utf-8")
             self.assertNotIn("dev-ai-setup/maquina.json", nomes)
+            self.assertNotIn("dev-ai-setup/cofre/_SISTEMA/HISTORICO-REGRAS.md", nomes)
             self.assertNotIn("## Histórico", regras)
             self.assertNotRegex(readme, r"(?m)^git clone ")
             self.assertNotIn("web:inicio", readme)
@@ -617,6 +624,20 @@ class Empacotar(unittest.TestCase):
                              "web/ aponta para o repo privado")
         finally:
             sys.stdout = antigo
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_historico_das_regras_nao_vai_no_pacote(self):
+        # o teste acima exporta o HEAD; este vale tambem antes do commit e dentro do pacote
+        tmp = tempfile.mkdtemp()
+        try:
+            sistema = os.path.join(tmp, "cofre", "_SISTEMA")
+            instalar.gravar(os.path.join(sistema, "HISTORICO-REGRAS.md"), "decisao pessoal\n")
+            instalar.gravar(os.path.join(sistema, "REGRAS-CODIGO.md"),
+                            "regra\n\n---\n\n## Histórico\nEm `_SISTEMA/HISTORICO-REGRAS.md`.\n")
+            instalar.preparar_pacote(tmp)
+            self.assertEqual(os.listdir(sistema), ["REGRAS-CODIGO.md"])
+            self.assertEqual(instalar.ler(os.path.join(sistema, "REGRAS-CODIGO.md")), "regra\n")
+        finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
     def test_dado_pessoal_e_achado(self):
@@ -807,6 +828,10 @@ class Publicar(unittest.TestCase):
         self.assertEqual(nome(["kit-2026.12.28", "v1.0.0"], "2026.12.28"), "kit-2026.12.28.2")
         self.assertEqual(nome(["kit-2026.12.28", "kit-2026.12.28.2"], "2026.12.28"),
                          "kit-2026.12.28.3")
+
+    def test_assunto_com_html_ou_markdown_aparece_inteiro_nas_notas(self):
+        self.assertEqual(instalar.escapar_markdown("kit-<data> e cliente_final"),
+                         r"kit-\<data\> e cliente\_final")
 
     def test_notas_trazem_os_assuntos_novos_sem_dado_pessoal(self):
         fonte = os.path.join(self.tmp, "fonte")

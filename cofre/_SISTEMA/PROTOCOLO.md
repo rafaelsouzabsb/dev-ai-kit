@@ -1,6 +1,6 @@
 ---
 tipo: sistema
-atualizado: 2026-09-18
+atualizado: 2026-12-29
 ---
 
 # ⚙️ PROTOCOLO DO SEGUNDO CÉREBRO
@@ -95,8 +95,7 @@ promove para `global` por conta própria**, mesmo que pareça universal. Achou q
 em outro cliente? **Proponha ao usuário e espere ele aprovar** — só então mude o
 escopo, generalize o texto e registre a promoção no `## Histórico`.
 
-**Essa promoção aprovada é a métrica de que o cofre paga o próprio custo** — é o que
-se conta na revisão de 2026-10-18.
+**Essa promoção aprovada é a métrica de que o cofre paga o próprio custo**.
 
 Nasce `global` **sem precisar de aprovação** apenas o que não descreve sistema de
 cliente nenhum: preferência do usuário, método de trabalho e ferramental da máquina
@@ -161,7 +160,8 @@ Dos 28 repositórios da máquina, a maioria está parada. Quando um voltar:
 
 ## 7. Links, tags e nomes
 
-- Toda nota linka o projeto de origem e os temas relacionados, inclusive de outros clientes.
+- Toda nota linka o projeto de origem e os temas relacionados, inclusive de outros clientes,
+  pelo título, sem abrir nota de outro cliente.
 - Tags: `#padrao #decisao #preferencia #projeto #stack #aprendizado` + o tema.
 - Nome do arquivo = o assunto em linguagem natural, sem data. Datas vão no
   frontmatter e no `## Histórico`.
@@ -219,8 +219,8 @@ estações gravaram e o fim de cada resposta envia. Nada a fazer à mão. Para o
 ```bash
 python ~/.claude/hooks/segundo-cerebro/metrica.py
 ```
-Conta padrões e aprendizados **promovidos** de `cliente` para `global`. É o número
-da revisão de 2026-10-18. Preferências não entram — transferem por definição.
+Conta padrões e aprendizados **promovidos** de `cliente` para `global`.
+Preferências não entram — transferem por definição.
 
 O Codex tem hooks próprios (`~/.codex/hooks.json`, instalados pelo `dev-ai-setup`), que
 só rodam depois de aprovados nele. Sem eles, a garantia é `~/.codex/AGENTS.md`.

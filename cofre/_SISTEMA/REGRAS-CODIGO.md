@@ -4,7 +4,7 @@ escopo: global
 cliente: [todos]
 tags: [regras, codigo, claude-code, codex]
 criado: 2026-09-27
-atualizado: 2026-10-11
+atualizado: 2026-12-29
 ---
 
 # 📐 REGRAS DE CÓDIGO — Claude Code e Codex

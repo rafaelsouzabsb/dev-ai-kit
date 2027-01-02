@@ -9,7 +9,7 @@
 
 > **Regra inegociável:** o usuário **nunca** vai pedir para você consultar o segundo
 > cérebro nem para registrar algo nele. Isso é comportamento padrão, automático, em
-> **toda** tarefa, em **qualquer** projeto, sem exceção. Não pergunte se pode. Faça.
+> **toda** tarefa, em **qualquer** projeto. Não pergunte se pode. Faça.
 
 **Cofre (Obsidian):** `{{COFRE_WIN}}`
 

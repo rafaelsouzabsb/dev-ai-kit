@@ -40,7 +40,8 @@ Como:
 2. Assunto ja registrado -> ATUALIZE a nota existente (e acrescente uma linha em
    "## Historico" com a data e o que mudou). Nunca crie nota duplicada.
 3. Use os modelos de _SISTEMA/TEMPLATES/ e preencha o frontmatter.
-4. Ligue a nota ao projeto e aos temas relacionados de OUTROS projetos com [[wikilinks]].
+4. Ligue a nota ao projeto e aos temas relacionados de OUTROS projetos com [[wikilinks]],
+   pelo titulo, sem abrir nota de outro cliente.
 5. Atualize a linha correspondente no indice da categoria.
 6. Depois, feche com um resumo de UMA linha do que foi registrado.
 

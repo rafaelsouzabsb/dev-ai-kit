@@ -33,9 +33,9 @@ Os `.md` levam marcadores trocados na instalação: `{{COFRE}}`, `{{COFRE_WIN}}`
 | Copilot | `~/.copilot` ou o comando `copilot` |
 
 **Além de copiar arquivos, o instalador mescla**, sem tocar no resto de cada arquivo:
-- no `~/.claude/settings.json`: os hooks, o commit sem atribuição, a permissão do cofre e o plugin Superpowers;
+- no `~/.claude/settings.json`: os hooks, o commit sem atribuição, a permissão do cofre, o plugin Superpowers e `"language": "portuguese"`, que faz o Claude responder em português e vale também para o ditado por voz e o título das sessões (outro idioma já escolhido na máquina fica);
 - no Cursor e no Copilot: o Playwright, o Context7 e o MarkItDown em `~/.cursor/mcp.json` e `~/.copilot/mcp-config.json` (servidor com o mesmo nome que já exista fica como está), e o commit sem atribuição em `~/.cursor/cli-config.json` (só se existir), `~/.copilot/settings.json` e no `settings.json` do VS Code (só se existir e for JSON puro).
-- a prioridade do Playwright sobre o navegador embutido: com o Playwright registrado no Claude, `mcp__Claude_Browser` entra em `permissions.deny`; com ele no `mcp.json` do VS Code, `workbench.browser.enableChatTools` vira `false`. Sem o Playwright, o embutido fica como reserva. No Codex e no Cursor vale só a regra escrita.
+- a prioridade do Playwright sobre o navegador embutido: com o Playwright registrado no Claude, `mcp__Claude_Browser` entra em `permissions.deny`; com ele no `mcp.json` do VS Code, `workbench.browser.enableChatTools` vira `false`. Sem o Playwright, o embutido fica como reserva. No Codex e no Cursor vale só a regra escrita. Site que precisa da conta do usuário é a exceção: abre no Chrome dele, pela extensão.
 
 Com o segundo cérebro, cria também o esqueleto do cofre se faltar (pastas, índices vazios, cores do Obsidian e `git init`). Ele nunca sobrescreve índice nem nota.
 

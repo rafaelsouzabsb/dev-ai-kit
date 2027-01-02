@@ -107,9 +107,10 @@ Ao compactar, o resumo preserva literalmente, sem parafrasear:
 
 #### Este arquivo é a rede de segurança, não o protocolo
 
-O hook `SessionStart` injeta, a cada sessão, o protocolo completo **e os índices
+O hook `SessionStart` injeta, a cada sessão, o resumo do protocolo **e os índices
 filtrados para o cliente daquele caminho**, no bloco `<segundo-cerebro>`. Se o bloco
-está no contexto, siga-o: ele é mais específico que este arquivo.
+está no contexto, siga-o: ele é mais específico que este arquivo. O resto, como projeto
+novo e projeto retomado, está em `_SISTEMA/PROTOCOLO.md`.
 
 Se o bloco **não** apareceu:
 

@@ -814,9 +814,11 @@ def regras_cofre_quebradas(cofre):
 # Compacta em ~40% da janela de 1M: turno mais barato e contexto mais enxuto; a perda
 # de cada compactacao a mais e o que o pre_compact e a reinjecao devolvem.
 # modelSettings.<modelo>.autoCompactWindow, quando o app grava, vence a chave de cima.
+# A regra escrita do idioma recaiu 7 vezes em dois meses: language vai no prompt do sistema.
 PADROES_SETTINGS = {
     "idleCompaction": (False, ()),
     "autoCompactWindow": (400000, (750000,)),
+    "language": ("portuguese", ()),
 }
 
 # O Claude Code ignora o effortLevel do topo, no settings.json do usuario, do Opus 5.5 e do
@@ -2015,6 +2017,9 @@ def preparar_pacote(pasta):
         if "\n## Histórico" in t:
             t = t[:t.index("\n## Histórico")].rstrip("\n").rstrip("-").rstrip("\n") + "\n"
             gravar(p, t)
+    historico = os.path.join(pasta, "cofre", "_SISTEMA", "HISTORICO-REGRAS.md")
+    if os.path.isfile(historico):
+        os.remove(historico)
     readme = os.path.join(pasta, "README.md")
     if os.path.isfile(readme):
         texto = BLOCO_WEB.sub("", ler(readme))
@@ -2209,6 +2214,11 @@ def nome_da_release(tags, hoje=None):
     return nome
 
 
+def escapar_markdown(texto):
+    """O GitHub le <data> como HTML e some com ele nas notas."""
+    return re.sub(r"([\\`*_<>\[\]])", r"\\\1", texto)
+
+
 def mudancas_da_release(git, commit, termos):
     """Assuntos dos commits do kit desde a publicacao anterior. O historico do kit e privado:
     so sai o assunto, e o que citar dado pessoal fica de fora."""
@@ -2302,7 +2312,7 @@ def publicar(m, url=None, autor=None, testar=True, release=criar_release):
         tags = subprocess.check_output(git + ["tag"], timeout=60,
                                        env=AMBIENTE_SUB).decode("utf-8", "replace").split()
         nome = nome_da_release(tags)
-        notas = "".join("- %s\n" % a for a in mudancas_da_release(git, commit, termos))
+        notas = "".join("- %s\n" % escapar_markdown(a) for a in mudancas_da_release(git, commit, termos))
         notas += "%sPlugin: %s%s\n" % ("\n" if notas else "", tag,
                                        " (sem mudança)" if tem_tag else " (versão nova)")
         if not tem_release:
